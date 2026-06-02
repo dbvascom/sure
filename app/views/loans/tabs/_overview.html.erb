@@ -6,7 +6,11 @@
   <% end %>
 
   <%= summary_card title: t(".remaining_principal") do %>
-    <%= format_money account.balance_money %>
+    <% if (rp = account.loan.remaining_principal) %>
+      <%= format_money rp %>
+    <% else %>
+      <%= format_money account.balance_money %>
+    <% end %>
   <% end %>
 
   <%= summary_card title: t(".interest_rate") do %>
@@ -42,7 +46,40 @@
   <%= summary_card title: t(".type") do %>
     <%= account.loan.rate_type&.titleize || t(".unknown") %>
   <% end %>
+
+  <%= summary_card title: t(".interest_paid") do %>
+    <% if (ip = account.loan.interest_paid) %>
+      <%= format_money ip %>
+    <% else %>
+      <%= t(".unknown") %>
+    <% end %>
+  <% end %>
 </div>
+
+<% if account.loan.rate_type == 'fixed' && account.loan.interest_rate.present? && account.loan.term_months.present? %>
+  <% _r = account.loan.interest_rate / 100.0 / 12.0 %>
+  <% _n = account.loan.term_months %>
+
+  <div class="mt-2">
+    <%= render DS::Disclosure.new(title: t(".formula_title"), align: :left) do %>
+      <div class="px-3 pb-3 space-y-3">
+        <p class="font-mono text-sm text-primary text-center">
+          M = P &times; r(1+r)<sup>n</sup> / [(1+r)<sup>n</sup> &minus; 1]
+        </p>
+        <ul class="space-y-1 text-xs text-secondary font-mono">
+          <li>P = <%= format_money account.loan.original_balance %> (principal)</li>
+          <li>r = <%= number_with_precision(_r, precision: 6) %> (<%= number_to_percentage(account.loan.interest_rate, precision: 2) %> &divide; 12)</li>
+          <li>n = <%= pluralize(_n, "payment") %></li>
+        </ul>
+        <% if (mp = account.loan.monthly_payment) %>
+          <p class="font-mono text-xs text-secondary">
+            M &asymp; <strong class="text-primary"><%= format_money mp %></strong>
+          </p>
+        <% end %>
+      </div>
+    <% end %>
+  </div>
+<% end %>
 
 <div class="flex justify-center py-8">
   <%= render DS::Link.new(

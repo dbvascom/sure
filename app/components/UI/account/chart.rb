@@ -18,7 +18,7 @@ class UI::Account::Chart < ApplicationComponent
   def view_balance_money
     case view
     when "balance"
-      account.balance_money
+      loan_remaining_principal || account.balance_money
     when "holdings_balance"
       holdings_value_money
     when "cash_balance"
@@ -73,8 +73,25 @@ class UI::Account::Chart < ApplicationComponent
   end
 
   def trend
-    series.trend
+    current_rp = loan_remaining_principal
+    return series.trend unless current_rp
+
+    previous_rp = account.loan.remaining_principal(on: period.start_date) || current_rp
+    Trend.new(
+      current: current_rp,
+      previous: previous_rp,
+      favorable_direction: "down"
+    )
   end
+
+  private
+
+  def loan_remaining_principal
+    return nil unless account.accountable_type == "Loan"
+    account.loan.remaining_principal
+  end
+
+  public
 
   def comparison_label
     start_date = series.start_date

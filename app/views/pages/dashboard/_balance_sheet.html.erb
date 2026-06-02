@@ -92,7 +92,7 @@
                         </div>
 
                         <div class="w-24 shrink-0">
-                          <p class="privacy-sensitive"><%= format_money(account.balance_money, precision: 0) %></p>
+                          <p class="privacy-sensitive"><%= format_money(account.accountable_type == "Loan" ? (account.loan.remaining_principal || account.balance_money) : account.balance_money, precision: 0) %></p>
                         </div>
                       </div>
                     </div>

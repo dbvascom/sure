@@ -33,6 +33,59 @@ class Loan < ApplicationRecord
     Money.new(account.first_valuation_amount, account.currency)
   end
 
+  def remaining_principal(on: Date.current)
+    return nil unless rate_type == "fixed" && interest_rate.present?
+
+    annual_rate = interest_rate / 100.0
+    monthly_rate = annual_rate / 12.0
+    running_balance = original_balance.amount
+
+    payment_entries(up_to: on).each do |entry|
+      break if running_balance <= 0
+
+      payment_amount = entry.amount.abs
+      next if payment_amount.zero?
+
+      interest_portion = running_balance * monthly_rate
+      principal_portion = payment_amount - interest_portion
+      running_balance -= principal_portion
+    end
+
+    Money.new([ running_balance, 0 ].max.round, account.currency)
+  end
+
+  def interest_paid
+    return nil unless rate_type == "fixed" && interest_rate.present?
+
+    monthly_rate = interest_rate / 100.0 / 12.0
+    running_balance = original_balance.amount
+    total_interest = 0.0
+
+    payment_entries.each do |entry|
+      break if running_balance <= 0
+
+      payment_amount = entry.amount.abs
+      next if payment_amount.zero?
+
+      interest_portion = [ running_balance * monthly_rate, payment_amount ].min
+      total_interest += interest_portion
+      running_balance -= (payment_amount - interest_portion)
+    end
+
+    Money.new(total_interest.round, account.currency)
+  end
+
+  private
+
+    def payment_entries(up_to: Date.current)
+      account.entries
+        .where(entryable_type: "Transaction")
+        .where("amount < 0 AND date <= ?", up_to)
+        .order(:date)
+    end
+
+  public
+
   class << self
     def color
       "#D444F1"
