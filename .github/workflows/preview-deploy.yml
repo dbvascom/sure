@@ -183,7 +183,7 @@ jobs:
             }
       - name: Store cleanup metadata
         if: success()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: preview-cleanup-pr-${{ github.event.pull_request.number }}
           path: |
