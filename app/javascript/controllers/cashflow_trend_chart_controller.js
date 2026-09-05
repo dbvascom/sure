@@ -15,6 +15,7 @@ export default class extends Controller {
 
   disconnect() {
     this.resizeObserver?.disconnect();
+    d3.select(this.element).on("click.event-popup", null);
   }
 
   draw() {
@@ -79,8 +80,8 @@ export default class extends Controller {
     this.drawGap(group, points, x, y);
     this.drawLine(group, points, x, y, "income", "var(--color-success)");
     this.drawLine(group, points, x, y, "expense", "var(--color-destructive)");
-    this.drawEvents(group, x, innerHeight);
     this.drawTooltip(group, points, x, innerWidth, innerHeight, currency);
+    this.drawEvents(group, x, innerHeight);
   }
 
   drawGap(group, points, x, y) {
@@ -111,30 +112,76 @@ export default class extends Controller {
   }
 
   drawEvents(group, x, innerHeight) {
-    (this.dataValue.events || []).forEach((event, index) => {
+    const popup = d3
+      .select(this.element)
+      .append("div")
+      .attr("class", `${CHART_TOOLTIP_CLASSES} opacity-0 top-0 max-w-72`)
+      .style("pointer-events", "auto")
+      .attr("role", "dialog")
+      .attr("aria-label", "Timeline event details")
+      .on("click", (clickEvent) => clickEvent.stopPropagation());
+    const events = this.dataValue.events || [];
+
+    d3.select(this.element).on("click.event-popup", () => popup.style("opacity", 0));
+
+    events.forEach((event) => {
       const eventX = x(parseDate(event.date));
-      group
-        .append("line")
-        .attr("x1", eventX)
-        .attr("x2", eventX)
-        .attr("y1", 0)
-        .attr("y2", innerHeight)
-        .attr("stroke", "var(--color-text-secondary)")
-        .attr("stroke-dasharray", "4 4");
-      group
+      const dot = group
         .append("circle")
         .attr("cx", eventX)
         .attr("cy", innerHeight)
         .attr("r", 4)
-        .attr("fill", "var(--color-text-primary)");
-      group
-        .append("text")
-        .attr("x", eventX + 4)
-        .attr("y", innerHeight - 8 - (index % 2) * 14)
-        .attr("class", "text-secondary")
-        .style("font-size", "11px")
-        .text(event.title);
+        .attr("fill", "var(--color-text-primary)")
+        .attr("stroke", "transparent")
+        .attr("stroke-width", 12)
+        .style("cursor", "pointer")
+        .attr("tabindex", 0)
+        .attr("role", "button")
+        .attr("aria-label", `${event.title}, ${this.formattedEventDate(event.date)}`)
+        .on("click", (clickEvent) => {
+          clickEvent.stopPropagation();
+          this.showEventPopup(popup, event, dot.node());
+        })
+        .on("keydown", (keyEvent) => {
+          if (keyEvent.key !== "Enter" && keyEvent.key !== " ") return;
+          keyEvent.preventDefault();
+          keyEvent.stopPropagation();
+          this.showEventPopup(popup, event, dot.node());
+        });
     });
+  }
+
+  formattedEventDate(date) {
+    return new Intl.DateTimeFormat(undefined, { dateStyle: "long" }).format(parseDate(date));
+  }
+
+  showEventPopup(popup, event, dotNode) {
+    popup.selectAll("*").remove();
+
+    const header = popup.append("div").attr("class", "flex items-start justify-between gap-3");
+    header.append("p").attr("class", "text-sm font-medium text-primary").text(event.title);
+    header
+      .append("button")
+      .attr("type", "button")
+      .attr("class", "text-secondary hover:text-primary text-base leading-none")
+      .attr("aria-label", "Close event details")
+      .text("×")
+      .on("click", () => popup.style("opacity", 0));
+    popup.append("p").attr("class", "text-xs text-secondary mt-1").text(this.formattedEventDate(event.date));
+    if (event.description) {
+      popup.append("p").attr("class", "text-xs text-secondary mt-2 whitespace-normal").text(event.description);
+    }
+
+    popup.style("opacity", 1);
+    const chartRect = this.element.getBoundingClientRect();
+    const dotRect = dotNode.getBoundingClientRect();
+    const popupWidth = popup.node()?.offsetWidth || 240;
+    const popupHeight = popup.node()?.offsetHeight || 100;
+    const dotX = dotRect.left - chartRect.left + dotRect.width / 2;
+    const dotY = dotRect.top - chartRect.top;
+    const left = Math.min(dotX + 10, this.element.clientWidth - popupWidth - 8);
+    const top = Math.max(8, dotY - popupHeight - 10);
+    popup.style("left", `${Math.max(8, left)}px`).style("top", `${top}px`);
   }
 
   drawTooltip(group, points, x, width, height, currency) {
