@@ -9,6 +9,7 @@ class PagesController < ApplicationController
   #   min_height: floor in px
   DASHBOARD_SECTION_LAYOUTS = {
     "cashflow_sankey"    => { col_span: "full",   grow: false, min_height: 384, width_toggle: true },
+    "cashflow_trend"     => { col_span: "full",   grow: false, min_height: 384, width_toggle: true },
     "outflows_donut"     => { col_span: "single", grow: false, min_height: 0 },
     "investment_summary" => { col_span: "single", grow: false, min_height: 0, width_toggle: true },
     "net_worth_chart"    => { col_span: "single", grow: true,  min_height: 208, width_toggle: true },
@@ -41,10 +42,16 @@ class PagesController < ApplicationController
 
     @cashflow_sankey_data = build_cashflow_sankey_data(net_totals, income_totals, expense_totals, family_currency)
     @outflows_data = build_outflows_donut_data(net_totals)
+    set_cashflow_trend
 
     @dashboard_sections = build_dashboard_sections
 
     @breadcrumbs = [ [ t("breadcrumbs.home"), root_path ], [ t("breadcrumbs.dashboard"), nil ] ]
+  end
+
+  def cashflow_trend
+    set_cashflow_trend
+    render partial: "pages/dashboard/cashflow_trend", locals: cashflow_trend_locals
   end
 
   def intro
@@ -114,6 +121,15 @@ class PagesController < ApplicationController
           collapsible: true
         },
         {
+          key: "cashflow_trend",
+          title: "pages.dashboard.cashflow_trend.title",
+          partial: "pages/dashboard/cashflow_trend",
+          layout: section_layout("cashflow_trend"),
+          locals: cashflow_trend_locals,
+          visible: @accounts.any?,
+          collapsible: true
+        },
+        {
           key: "outflows_donut",
           title: "pages.dashboard.outflows_donut.title",
           partial: "pages/dashboard/outflows_donut",
@@ -157,6 +173,12 @@ class PagesController < ApplicationController
         all_sections.find { |s| s[:key] == key }
       end.compact
 
+      unless section_order.include?("cashflow_trend")
+        sankey_index = ordered_sections.index { |section| section[:key] == "cashflow_sankey" }
+        trend_section = all_sections.find { |section| section[:key] == "cashflow_trend" }
+        ordered_sections.insert(sankey_index ? sankey_index + 1 : 0, trend_section)
+      end
+
       # Add any new sections that aren't in the saved order (future-proofing)
       all_sections.each do |section|
         ordered_sections << section unless ordered_sections.include?(section)
@@ -183,6 +205,121 @@ class PagesController < ApplicationController
 
     def github_provider
       Provider::Registry.get_provider(:github)
+    end
+
+    def set_cashflow_trend
+      @trend_start_date = parse_trend_date(:trend_start_date) || 5.years.ago.to_date
+      @trend_end_date = parse_trend_date(:trend_end_date) || Date.current
+      @trend_start_date, @trend_end_date = @trend_end_date, @trend_start_date if @trend_start_date > @trend_end_date
+      @trend_interval = params[:trend_interval].presence_in(%w[month quarter year]) || "month"
+      @include_projected_loans = ActiveModel::Type::Boolean.new.cast(params[:include_projected_loans])
+      @income_category_ids = valid_trend_category_ids(:income_category_ids)
+      @expense_category_ids = valid_trend_category_ids(:expense_category_ids)
+      @trend_categories = Current.family.categories.alphabetically_by_hierarchy
+      @cashflow_trend_data = build_cashflow_trend_data
+    end
+
+    def cashflow_trend_locals
+      {
+        chart_data: @cashflow_trend_data,
+        start_date: @trend_start_date,
+        end_date: @trend_end_date,
+        interval: @trend_interval,
+        include_projected_loans: @include_projected_loans,
+        categories: @trend_categories,
+        income_category_ids: @income_category_ids,
+        expense_category_ids: @expense_category_ids
+      }
+    end
+
+    def parse_trend_date(key)
+      Date.iso8601(params[key]) if params[key].present?
+    rescue ArgumentError
+      nil
+    end
+
+    def valid_trend_category_ids(key)
+      requested = Array(params[key]).compact_blank
+      Current.family.categories.where(id: requested).pluck(:id).map(&:to_s)
+    end
+
+    def build_cashflow_trend_data
+      range = @trend_start_date..@trend_end_date
+      interval = @trend_interval.to_sym
+      income_scope = trend_transaction_scope(@income_category_ids)
+      expense_scope = trend_transaction_scope(@expense_category_ids)
+      statement = Current.family.income_statement(user: Current.user)
+
+      bucket_ranges = trend_bucket_ranges(range, interval)
+      projected_loan_payments = if @include_projected_loans
+        Loan::PaymentProjection.new(Current.family).totals_for(bucket_ranges)
+      else
+        Array.new(bucket_ranges.size, 0)
+      end
+
+      points = bucket_ranges.each_with_index.map do |bucket_range, index|
+        bucket_period = Period.custom(start_date: bucket_range.begin, end_date: bucket_range.end)
+        income = statement.totals(transactions_scope: income_scope.in_period(bucket_period), date_range: bucket_range).income_money.amount
+        expense = statement.totals(transactions_scope: expense_scope.in_period(bucket_period), date_range: bucket_range).expense_money.amount
+        loan_payments = projected_loan_payments[index]
+
+        {
+          date: bucket_range.begin.iso8601,
+          label: trend_bucket_label(bucket_range.begin, interval),
+          income: income.to_f.round(2),
+          expense: (expense + loan_payments).to_f.round(2),
+          projected_loan_payments: loan_payments.to_f.round(2)
+        }
+      end
+
+      events = Current.family.timeline_events.within(range).chronological.map do |event|
+        { date: event.occurred_on.iso8601, title: event.title, description: event.description }
+      end
+
+      {
+        points: points,
+        events: events,
+        currency: Current.family.currency,
+        interval: interval.to_s,
+        start_date: range.begin.iso8601,
+        end_date: range.end.iso8601
+      }
+    end
+
+    def trend_transaction_scope(category_ids)
+      scope = Current.family.transactions.visible.excluding_pending
+      return scope if category_ids.empty?
+
+      child_ids = Current.family.categories.where(parent_id: category_ids).pluck(:id).map(&:to_s)
+      scope.where(category_id: category_ids + child_ids)
+    end
+
+    def trend_bucket_ranges(range, interval)
+      cursor = case interval
+      when :month then range.begin.beginning_of_month
+      when :quarter then range.begin.beginning_of_quarter
+      else range.begin.beginning_of_year
+      end
+
+      buckets = []
+      while cursor <= range.end
+        bucket_end = case interval
+        when :month then cursor.end_of_month
+        when :quarter then cursor.end_of_quarter
+        else cursor.end_of_year
+        end
+        buckets << ([ cursor, range.begin ].max..[ bucket_end, range.end ].min)
+        cursor = bucket_end + 1.day
+      end
+      buckets
+    end
+
+    def trend_bucket_label(date, interval)
+      case interval
+      when :month then date.strftime("%b %Y")
+      when :quarter then "Q#{((date.month - 1) / 3) + 1} #{date.year}"
+      else date.year.to_s
+      end
     end
 
     def build_cashflow_sankey_data(net_totals, income_totals, expense_totals, currency)

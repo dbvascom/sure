@@ -15,6 +15,9 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "dashboard accepts a custom date range" do
+    create_transaction(account: @family.accounts.first, amount: -1_000, date: Date.new(2025, 1, 15))
+    create_transaction(account: @family.accounts.first, amount: 500, date: Date.new(2025, 2, 10))
+
     get root_path, params: { period: "custom", start_date: "2025-01-10", end_date: "2025-02-20" }
 
     assert_response :ok
@@ -30,6 +33,66 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
     assert_response :ok
     assert_select "input[name='start_date'][value='2025-01-10']"
     assert_select "input[name='end_date'][value='2025-02-20']"
+  end
+
+  test "dashboard renders independently filtered income and spending chart" do
+    event = @family.timeline_events.create!(title: "Moved office", occurred_on: Date.new(2025, 2, 15))
+
+    get root_path, params: { trend_start_date: "2025-01-01", trend_end_date: "2025-12-31", trend_interval: "quarter" }
+
+    assert_response :ok
+    assert_select "turbo-frame#cashflow_trend"
+    chart = css_select("[data-controller='cashflow-trend-chart']").first
+    data = JSON.parse(chart["data-cashflow-trend-chart-data-value"])
+    assert_equal "quarter", data.fetch("interval")
+    assert_select "select[name='trend_interval'] option[value='quarter'][selected]"
+    assert_equal event.title, data.fetch("events").first.fetch("title")
+  end
+
+  test "cashflow trend endpoint applies its date range to each bucket" do
+    create_transaction(account: @family.accounts.first, amount: -10_000, date: Date.new(2025, 1, 15))
+    create_transaction(account: @family.accounts.first, amount: -30_000, date: Date.new(2025, 2, 15))
+
+    get dashboard_cashflow_trend_path, params: { trend_start_date: "2025-01-01", trend_end_date: "2025-03-31" }
+
+    assert_response :ok
+    chart = css_select("[data-controller='cashflow-trend-chart']").first
+    points = JSON.parse(chart["data-cashflow-trend-chart-data-value"]).fetch("points")
+    january = points.find { |point| point.fetch("label") == "Jan 2025" }
+    february = points.find { |point| point.fetch("label") == "Feb 2025" }
+    march = points.find { |point| point.fetch("label") == "Mar 2025" }
+
+    assert_operator february.fetch("income"), :>, january.fetch("income")
+    assert_equal 0.0, march.fetch("income")
+  end
+
+  test "cashflow trend endpoint includes events in the selected range" do
+    @family.timeline_events.create!(title: "Moved office", occurred_on: Date.new(2022, 2, 15))
+
+    get dashboard_cashflow_trend_path, params: { trend_start_date: "2022-01-01", trend_end_date: "2022-12-31" }
+
+    assert_response :ok
+    chart = css_select("[data-controller='cashflow-trend-chart']").first
+    events = JSON.parse(chart["data-cashflow-trend-chart-data-value"]).fetch("events")
+    assert_equal [ "Moved office" ], events.pluck("title")
+  end
+
+  test "cashflow trend can add projected loan payments to spending" do
+    start_date = Date.current.next_month.beginning_of_month
+    end_date = start_date.end_of_month
+
+    get dashboard_cashflow_trend_path, params: {
+      trend_start_date: start_date.iso8601,
+      trend_end_date: end_date.iso8601,
+      include_projected_loans: "1"
+    }
+
+    assert_response :ok
+    chart = css_select("[data-controller='cashflow-trend-chart']").first
+    point = JSON.parse(chart["data-cashflow-trend-chart-data-value"]).fetch("points").first
+    assert_operator point.fetch("projected_loan_payments"), :>, 0
+    assert_operator point.fetch("expense"), :>=, point.fetch("projected_loan_payments")
+    assert_select "input[name='include_projected_loans'][value='1'][checked]"
   end
 
   test "update_preferences persists dashboard section layout height" do

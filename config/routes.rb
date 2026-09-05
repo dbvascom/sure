@@ -213,6 +213,7 @@ Rails.application.routes.draw do
   get "changelog", to: "pages#changelog"
   get "feedback", to: "pages#feedback"
   patch "dashboard/preferences", to: "pages#update_preferences"
+  get "dashboard/cashflow_trend", to: "pages#cashflow_trend", as: :dashboard_cashflow_trend
 
   resource :current_session, only: %i[update]
 
@@ -269,6 +270,7 @@ Rails.application.routes.draw do
     resource :ai_prompts, only: :show
     resource :llm_usage, only: :show
     resource :guides, only: :show
+    resources :timeline_events, except: :show
     get "bank_sync", to: redirect("/settings/providers", status: 301)
     resource :providers, only: %i[show update] do
       collection do

@@ -1,0 +1,39 @@
+<%= content_for :page_title, t(".title") %>
+
+<div class="space-y-6">
+  <%= settings_section title: t(".add_title"), subtitle: t(".description") do %>
+    <div class="bg-container rounded-xl shadow-border-xs p-4">
+      <%= render "form", timeline_event: @timeline_event %>
+    </div>
+  <% end %>
+
+  <%= settings_section title: t(".saved_title") do %>
+    <div class="bg-container rounded-xl shadow-border-xs divide-y divide-primary">
+      <% if @timeline_events.any? %>
+        <% @timeline_events.each do |event| %>
+          <div class="flex items-start justify-between gap-4 p-4">
+            <div>
+              <p class="font-medium text-primary"><%= event.title %></p>
+              <p class="text-sm text-secondary"><%= l(event.occurred_on) %></p>
+              <% if event.description.present? %>
+                <p class="text-sm text-secondary mt-1"><%= event.description %></p>
+              <% end %>
+            </div>
+            <div class="flex gap-2">
+              <%= render DS::Link.new(text: t("global.edit", default: "Edit"), href: edit_settings_timeline_event_path(event), variant: "ghost") %>
+              <%= render DS::Button.new(
+                    text: t("global.delete", default: "Delete"),
+                    href: settings_timeline_event_path(event),
+                    method: :delete,
+                    variant: "outline_destructive",
+                    confirm: CustomConfirm.for_resource_deletion(event.title)
+                  ) %>
+            </div>
+          </div>
+        <% end %>
+      <% else %>
+        <p class="p-4 text-sm text-secondary"><%= t(".empty") %></p>
+      <% end %>
+    </div>
+  <% end %>
+</div>

@@ -282,6 +282,7 @@ en:
       preferences_label: Preferences
       profile_label: Profile Info
       recurring_transactions_label: Recurring
+      timeline_events_label: Timeline events
       rules_label: Rules
       mcp_label: MCP
       security_label: Security
@@ -296,6 +297,26 @@ en:
       appearance_label: Appearance
       bank_sync_label: Bank sync
       debug_label: Debug
+    timeline_events:
+      index:
+        title: Timeline events
+        add_title: Add an event
+        description: Save important dates once and reuse them in charts across the app.
+        saved_title: Saved events
+        empty: No timeline events yet.
+      edit:
+        title: Edit timeline event
+      form:
+        title: Event name
+        date: Date
+        description: Description (optional)
+        add: Add event
+      create:
+        success: Timeline event added.
+      update:
+        success: Timeline event updated.
+      destroy:
+        success: Timeline event deleted.
     settings_nav_link_large:
       next: Next
       previous: Back

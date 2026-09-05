@@ -1,0 +1,12 @@
+<%= styled_form_with model: [ :settings, timeline_event ], class: "space-y-4" do |form| %>
+  <%= form.text_field :title, label: t("settings.timeline_events.form.title"), required: true %>
+  <%= form.date_field :occurred_on, label: t("settings.timeline_events.form.date"), required: true %>
+  <%= form.text_area :description, label: t("settings.timeline_events.form.description"), rows: 3 %>
+
+  <div class="flex justify-end gap-2">
+    <% if timeline_event.persisted? %>
+      <%= render DS::Link.new(text: t("global.cancel", default: "Cancel"), href: settings_timeline_events_path, variant: "ghost") %>
+    <% end %>
+    <%= form.submit timeline_event.persisted? ? t("global.save", default: "Save") : t("settings.timeline_events.form.add") %>
+  </div>
+<% end %>

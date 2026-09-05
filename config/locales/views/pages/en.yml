@@ -80,6 +80,22 @@ en:
         no_data_title: "No cash flow data for this time period"
         no_data_description: "Add transactions to display cash flow data or expand the time period"
         add_transaction: "Add transaction"
+      cashflow_trend:
+        title: "Income and spending"
+        from: "From"
+        to: "To"
+        income_categories: "Income categories"
+        expense_categories: "Expense categories"
+        include_projected_loans: "Include projected loan payments"
+        apply: "Apply filters"
+        manage_events: "Manage events"
+        income: "Income"
+        spending: "Spending"
+        group_by: "Group by"
+        intervals:
+          month: "month"
+          quarter: "quarter"
+          year: "year"
       date_range:
         from: "From"
         to: "To"
