@@ -7,7 +7,10 @@ module Periodable
 
   private
     def set_period
-      if params[:period].present?
+      if params[:period] == "custom"
+        @period = custom_period_from_params
+        return
+      elsif params[:period].present?
         period_key = params[:period]
         Current.user&.update!(default_period: period_key) if Period.valid_key?(period_key)
       else
@@ -23,5 +26,15 @@ module Periodable
       end
     rescue Period::InvalidKeyError
       @period = Period.last_30_days
+    end
+
+    def custom_period_from_params
+      start_date = Date.iso8601(params.require(:start_date))
+      end_date = Date.iso8601(params.require(:end_date))
+      start_date, end_date = end_date, start_date if start_date > end_date
+
+      Period.custom(start_date: start_date, end_date: end_date)
+    rescue ArgumentError, ActionController::ParameterMissing
+      raise Period::InvalidKeyError, "Invalid custom period"
     end
 end

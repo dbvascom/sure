@@ -14,6 +14,24 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
     assert_response :ok
   end
 
+  test "dashboard accepts a custom date range" do
+    get root_path, params: { period: "custom", start_date: "2025-01-10", end_date: "2025-02-20" }
+
+    assert_response :ok
+    assert_select "input[name='start_date'][value='2025-01-10']"
+    assert_select "input[name='end_date'][value='2025-02-20']"
+    assert_select "[data-sankey-chart-start-date-value='2025-01-10']"
+    assert_select "[data-sankey-chart-end-date-value='2025-02-20']"
+  end
+
+  test "dashboard normalizes a reversed custom date range" do
+    get root_path, params: { period: "custom", start_date: "2025-02-20", end_date: "2025-01-10" }
+
+    assert_response :ok
+    assert_select "input[name='start_date'][value='2025-01-10']"
+    assert_select "input[name='end_date'][value='2025-02-20']"
+  end
+
   test "update_preferences persists dashboard section layout height" do
     patch "/dashboard/preferences", params: {
       preferences: { dashboard_section_layout: { net_worth_chart: { height: "compact" } } }

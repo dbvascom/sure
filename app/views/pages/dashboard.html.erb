@@ -31,7 +31,27 @@
 
 <%= turbo_frame_tag "dashboard_sections", target: "_top" do %>
   <% if accessible_accounts.any? %>
-    <div class="flex items-center justify-end mb-4">
+    <div class="flex flex-wrap items-end justify-end gap-2 mb-4">
+      <%= form_with url: root_path, method: :get, data: { turbo_frame: "dashboard_sections" }, class: "flex flex-wrap items-end gap-2" do |f| %>
+        <%= f.hidden_field :period, value: "custom" %>
+        <div>
+          <%= f.label :start_date, t("pages.dashboard.date_range.from", default: "From"), class: "block text-xs font-medium text-secondary mb-1" %>
+          <%= f.date_field :start_date,
+                           value: @period.start_date.iso8601,
+                           required: true,
+                           autocomplete: "off",
+                           class: "px-3 py-2 border border-secondary rounded-lg text-sm bg-container text-primary" %>
+        </div>
+        <div>
+          <%= f.label :end_date, t("pages.dashboard.date_range.to", default: "To"), class: "block text-xs font-medium text-secondary mb-1" %>
+          <%= f.date_field :end_date,
+                           value: @period.end_date.iso8601,
+                           required: true,
+                           autocomplete: "off",
+                           class: "px-3 py-2 border border-secondary rounded-lg text-sm bg-container text-primary" %>
+        </div>
+        <%= render DS::Button.new(text: t("pages.dashboard.date_range.apply", default: "Apply"), type: :submit) %>
+      <% end %>
       <%= render UI::PeriodPicker.new(selected: @period, url: root_path, frame: "dashboard_sections") %>
     </div>
   <% end %>

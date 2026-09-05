@@ -55,4 +55,12 @@ class UI::PeriodPickerTest < ViewComponent::TestCase
     assert_text Period.from_key("last_7_days").label_short
     assert_equal 1, page.all("a[aria-checked='true']").size
   end
+
+  test "shows custom label for a custom period" do
+    period = Period.custom(start_date: Date.new(2025, 1, 10), end_date: Date.new(2025, 2, 20))
+    render_inline(UI::PeriodPicker.new(selected: period, url: "/"))
+
+    assert_text period.label_short
+    assert_equal 0, page.all("a[aria-checked='true']").size
+  end
 end
