@@ -95,6 +95,34 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
     assert_select "input[name='include_projected_loans'][value='1'][checked]"
   end
 
+  test "dashboard renders an independent yearly income and spending bar chart" do
+    get root_path, params: { yearly_start_year: "2022", yearly_end_year: "2025" }
+
+    assert_response :ok
+    assert_select "turbo-frame#yearly_cashflow"
+    assert_select "input[name='yearly_start_year'][value='2022']"
+    assert_select "input[name='yearly_end_year'][value='2025']"
+    chart = css_select("[data-controller='yearly-cashflow-chart']").first
+    data = JSON.parse(chart["data-yearly-cashflow-chart-data-value"])
+    assert_equal [ 2022, 2023, 2024, 2025 ], data.fetch("points").pluck("year")
+    assert_select "section[data-section-key='yearly_cashflow'] [data-action='click->cashflow-expand#open']"
+    assert_select "dialog#yearly-cashflow-expanded-dialog"
+  end
+
+  test "yearly cashflow normalizes reversed years and supports projected loans" do
+    get dashboard_yearly_cashflow_path, params: {
+      yearly_start_year: "2025",
+      yearly_end_year: "2022",
+      yearly_include_projected_loans: "1"
+    }
+
+    assert_response :ok
+    chart = css_select("[data-controller='yearly-cashflow-chart']").first
+    points = JSON.parse(chart["data-yearly-cashflow-chart-data-value"]).fetch("points")
+    assert_equal [ 2022, 2023, 2024, 2025 ], points.pluck("year")
+    assert_select "input[name='yearly_include_projected_loans'][value='1'][checked]"
+  end
+
   test "update_preferences persists dashboard section layout height" do
     patch "/dashboard/preferences", params: {
       preferences: { dashboard_section_layout: { net_worth_chart: { height: "compact" } } }

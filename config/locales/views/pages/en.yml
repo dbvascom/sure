@@ -96,6 +96,16 @@ en:
           month: "month"
           quarter: "quarter"
           year: "year"
+      yearly_cashflow:
+        title: "Yearly income and spending"
+        from_year: "From year"
+        to_year: "To year"
+        income_categories: "Income categories"
+        expense_categories: "Expense categories"
+        include_projected_loans: "Include projected loan payments"
+        apply: "Apply filters"
+        income: "Income"
+        spending: "Spending"
       date_range:
         from: "From"
         to: "To"

@@ -10,6 +10,7 @@ class PagesController < ApplicationController
   DASHBOARD_SECTION_LAYOUTS = {
     "cashflow_sankey"    => { col_span: "full",   grow: false, min_height: 384, width_toggle: true },
     "cashflow_trend"     => { col_span: "full",   grow: false, min_height: 384, width_toggle: true },
+    "yearly_cashflow"    => { col_span: "full",   grow: false, min_height: 384, width_toggle: true },
     "outflows_donut"     => { col_span: "single", grow: false, min_height: 0 },
     "investment_summary" => { col_span: "single", grow: false, min_height: 0, width_toggle: true },
     "net_worth_chart"    => { col_span: "single", grow: true,  min_height: 208, width_toggle: true },
@@ -43,6 +44,7 @@ class PagesController < ApplicationController
     @cashflow_sankey_data = build_cashflow_sankey_data(net_totals, income_totals, expense_totals, family_currency)
     @outflows_data = build_outflows_donut_data(net_totals)
     set_cashflow_trend
+    set_yearly_cashflow
 
     @dashboard_sections = build_dashboard_sections
 
@@ -52,6 +54,11 @@ class PagesController < ApplicationController
   def cashflow_trend
     set_cashflow_trend
     render partial: "pages/dashboard/cashflow_trend", locals: cashflow_trend_locals
+  end
+
+  def yearly_cashflow
+    set_yearly_cashflow
+    render partial: "pages/dashboard/yearly_cashflow", locals: yearly_cashflow_locals
   end
 
   def intro
@@ -130,6 +137,15 @@ class PagesController < ApplicationController
           collapsible: true
         },
         {
+          key: "yearly_cashflow",
+          title: "pages.dashboard.yearly_cashflow.title",
+          partial: "pages/dashboard/yearly_cashflow",
+          layout: section_layout("yearly_cashflow"),
+          locals: yearly_cashflow_locals,
+          visible: @accounts.any?,
+          collapsible: true
+        },
+        {
           key: "outflows_donut",
           title: "pages.dashboard.outflows_donut.title",
           partial: "pages/dashboard/outflows_donut",
@@ -177,6 +193,13 @@ class PagesController < ApplicationController
         sankey_index = ordered_sections.index { |section| section[:key] == "cashflow_sankey" }
         trend_section = all_sections.find { |section| section[:key] == "cashflow_trend" }
         ordered_sections.insert(sankey_index ? sankey_index + 1 : 0, trend_section)
+      end
+
+
+      unless section_order.include?("yearly_cashflow")
+        trend_index = ordered_sections.index { |section| section[:key] == "cashflow_trend" }
+        yearly_section = all_sections.find { |section| section[:key] == "yearly_cashflow" }
+        ordered_sections.insert(trend_index ? trend_index + 1 : 0, yearly_section)
       end
 
       # Add any new sections that aren't in the saved order (future-proofing)
@@ -241,6 +264,63 @@ class PagesController < ApplicationController
     def valid_trend_category_ids(key)
       requested = Array(params[key]).compact_blank
       Current.family.categories.where(id: requested).pluck(:id).map(&:to_s)
+    end
+
+    def set_yearly_cashflow
+      @yearly_start_year = parse_year(:yearly_start_year) || Date.current.year - 5
+      @yearly_end_year = parse_year(:yearly_end_year) || Date.current.year
+      @yearly_start_year, @yearly_end_year = @yearly_end_year, @yearly_start_year if @yearly_start_year > @yearly_end_year
+      @yearly_include_projected_loans = ActiveModel::Type::Boolean.new.cast(params[:yearly_include_projected_loans])
+      @yearly_income_category_ids = valid_trend_category_ids(:yearly_income_category_ids)
+      @yearly_expense_category_ids = valid_trend_category_ids(:yearly_expense_category_ids)
+      @yearly_categories = Current.family.categories.alphabetically_by_hierarchy
+      @yearly_cashflow_data = build_yearly_cashflow_data
+    end
+
+    def yearly_cashflow_locals
+      {
+        chart_data: @yearly_cashflow_data,
+        start_year: @yearly_start_year,
+        end_year: @yearly_end_year,
+        include_projected_loans: @yearly_include_projected_loans,
+        categories: @yearly_categories,
+        income_category_ids: @yearly_income_category_ids,
+        expense_category_ids: @yearly_expense_category_ids
+      }
+    end
+
+    def parse_year(key)
+      Integer(params[key], 10) if params[key].present?
+    rescue ArgumentError
+      nil
+    end
+
+    def build_yearly_cashflow_data
+      bucket_ranges = (@yearly_start_year..@yearly_end_year).map { |year| Date.new(year, 1, 1)..Date.new(year, 12, 31) }
+      income_scope = trend_transaction_scope(@yearly_income_category_ids)
+      expense_scope = trend_transaction_scope(@yearly_expense_category_ids)
+      statement = Current.family.income_statement(user: Current.user)
+      projected = if @yearly_include_projected_loans
+        Loan::PaymentProjection.new(Current.family).totals_for(bucket_ranges)
+      else
+        Array.new(bucket_ranges.size, 0)
+      end
+
+      points = bucket_ranges.each_with_index.map do |bucket_range, index|
+        bucket_period = Period.custom(start_date: bucket_range.begin, end_date: bucket_range.end)
+        income = statement.totals(transactions_scope: income_scope.in_period(bucket_period), date_range: bucket_range).income_money.amount
+        expense = statement.totals(transactions_scope: expense_scope.in_period(bucket_period), date_range: bucket_range).expense_money.amount
+        loan_payments = projected[index]
+
+        {
+          year: bucket_range.begin.year,
+          income: income.to_f.round(2),
+          expense: (expense + loan_payments).to_f.round(2),
+          projected_loan_payments: loan_payments.to_f.round(2)
+        }
+      end
+
+      { points: points, currency: Current.family.currency }
     end
 
     def build_cashflow_trend_data

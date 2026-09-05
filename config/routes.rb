@@ -214,6 +214,7 @@ Rails.application.routes.draw do
   get "feedback", to: "pages#feedback"
   patch "dashboard/preferences", to: "pages#update_preferences"
   get "dashboard/cashflow_trend", to: "pages#cashflow_trend", as: :dashboard_cashflow_trend
+  get "dashboard/yearly_cashflow", to: "pages#yearly_cashflow", as: :dashboard_yearly_cashflow
 
   resource :current_session, only: %i[update]
 
