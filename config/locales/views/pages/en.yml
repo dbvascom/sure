@@ -106,6 +106,8 @@ en:
         apply: "Apply filters"
         income: "Income"
         spending: "Spending"
+        profit: "Profit"
+        loss: "Loss"
       date_range:
         from: "From"
         to: "To"

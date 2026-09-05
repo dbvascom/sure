@@ -316,6 +316,7 @@ class PagesController < ApplicationController
           year: bucket_range.begin.year,
           income: income.to_f.round(2),
           expense: (expense + loan_payments).to_f.round(2),
+          profit_loss: (income - expense - loan_payments).to_f.round(2),
           projected_loan_payments: loan_payments.to_f.round(2)
         }
       end

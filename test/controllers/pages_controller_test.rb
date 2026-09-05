@@ -105,6 +105,9 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
     chart = css_select("[data-controller='yearly-cashflow-chart']").first
     data = JSON.parse(chart["data-yearly-cashflow-chart-data-value"])
     assert_equal [ 2022, 2023, 2024, 2025 ], data.fetch("points").pluck("year")
+    data.fetch("points").each do |point|
+      assert_equal point.fetch("income") - point.fetch("expense"), point.fetch("profit_loss")
+    end
     assert_select "section[data-section-key='yearly_cashflow'] [data-action='click->cashflow-expand#open']"
     assert_select "dialog#yearly-cashflow-expanded-dialog"
   end
