@@ -1,10 +1,15 @@
 <%# locals: (chart_data:, chart_id:) %>
 
 <div class="flex flex-wrap items-center gap-4 text-xs text-secondary">
-  <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-blue-500"></span><%= t("pages.dashboard.yearly_cashflow.income") %></span>
-  <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-yellow-400"></span><%= t("pages.dashboard.yearly_cashflow.spending") %></span>
-  <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-success"></span><%= t("pages.dashboard.yearly_cashflow.profit") %></span>
-  <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-destructive"></span><%= t("pages.dashboard.yearly_cashflow.loss") %></span>
+  <% if chart_data[:show_projections] %>
+    <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-success"></span><%= t("pages.dashboard.yearly_cashflow.profit") %></span>
+    <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-destructive"></span><%= t("pages.dashboard.yearly_cashflow.loss") %></span>
+    <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm border border-dashed border-secondary opacity-50"></span><%= t("pages.dashboard.yearly_cashflow.projected") %></span>
+  <% else %>
+    <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-blue-500"></span><%= t("pages.dashboard.yearly_cashflow.income") %></span>
+    <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-yellow-400"></span><%= t("pages.dashboard.yearly_cashflow.spending") %></span>
+    <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-success"></span><%= t("pages.dashboard.yearly_cashflow.profit") %> / <%= t("pages.dashboard.yearly_cashflow.loss") %></span>
+  <% end %>
 </div>
 
 <div id="<%= chart_id %>" class="relative w-full h-full min-h-80 privacy-sensitive"

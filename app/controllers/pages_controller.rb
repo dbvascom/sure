@@ -271,6 +271,7 @@ class PagesController < ApplicationController
       @yearly_end_year = parse_year(:yearly_end_year) || Date.current.year
       @yearly_start_year, @yearly_end_year = @yearly_end_year, @yearly_start_year if @yearly_start_year > @yearly_end_year
       @yearly_include_projected_loans = ActiveModel::Type::Boolean.new.cast(params[:yearly_include_projected_loans])
+      @yearly_show_projections = ActiveModel::Type::Boolean.new.cast(params[:yearly_show_projections])
       @yearly_income_category_ids = valid_trend_category_ids(:yearly_income_category_ids)
       @yearly_expense_category_ids = valid_trend_category_ids(:yearly_expense_category_ids)
       @yearly_categories = Current.family.categories.alphabetically_by_hierarchy
@@ -283,6 +284,7 @@ class PagesController < ApplicationController
         start_year: @yearly_start_year,
         end_year: @yearly_end_year,
         include_projected_loans: @yearly_include_projected_loans,
+        show_projections: @yearly_show_projections,
         categories: @yearly_categories,
         income_category_ids: @yearly_income_category_ids,
         expense_category_ids: @yearly_expense_category_ids
@@ -306,22 +308,141 @@ class PagesController < ApplicationController
         Array.new(bucket_ranges.size, 0)
       end
 
+      actual_expenses = []
       points = bucket_ranges.each_with_index.map do |bucket_range, index|
         bucket_period = Period.custom(start_date: bucket_range.begin, end_date: bucket_range.end)
         income = statement.totals(transactions_scope: income_scope.in_period(bucket_period), date_range: bucket_range).income_money.amount
         expense = statement.totals(transactions_scope: expense_scope.in_period(bucket_period), date_range: bucket_range).expense_money.amount
+        actual_expenses << expense
         loan_payments = projected[index]
+        has_actual_data = income.nonzero? || expense.nonzero? || loan_payments.nonzero?
 
         {
           year: bucket_range.begin.year,
           income: income.to_f.round(2),
           expense: (expense + loan_payments).to_f.round(2),
           profit_loss: (income - expense - loan_payments).to_f.round(2),
-          projected_loan_payments: loan_payments.to_f.round(2)
+          projected_loan_payments: loan_payments.to_f.round(2),
+          projected: false,
+          has_actual_data: has_actual_data
         }
       end
 
-      { points: points, currency: Current.family.currency }
+      if @yearly_show_projections
+        projection_count = (bucket_ranges.size / 2.0).ceil
+        future_ranges = (1..projection_count).map do |offset|
+          year = @yearly_end_year + offset
+          Date.new(year, 1, 1)..Date.new(year, 12, 31)
+        end
+        future_loans = if @yearly_include_projected_loans
+          Loan::PaymentProjection.new(Current.family).totals_for(future_ranges)
+        else
+          Array.new(projection_count, 0)
+        end
+        active_points = points.select { |point| point[:has_actual_data] }
+        projected_profit_loss = yearly_profit_loss_projection(
+          active_points: active_points,
+          projection_count: projection_count,
+          income_scope: income_scope,
+          expense_scope: expense_scope,
+          statement: statement
+        )
+        return { points: active_points, currency: Current.family.currency, show_projections: true } if projected_profit_loss.empty?
+
+        projected_income = linear_trend_projection(active_points.pluck(:income), projection_count)
+        active_expenses = active_points.map { |point| point[:expense] - point[:projected_loan_payments] }
+        projected_expense = linear_trend_projection(active_expenses, projection_count)
+
+        future_ranges.each_with_index do |range, index|
+          loan_payments = future_loans[index]
+          income = projected_income[index]
+          expense = projected_expense[index] + loan_payments
+          points << {
+            year: range.begin.year,
+            income: income.to_f.round(2),
+            expense: expense.to_f.round(2),
+            profit_loss: (projected_profit_loss[index] - loan_payments).to_f.round(2),
+            projected_loan_payments: loan_payments.to_f.round(2),
+            projected: true,
+            has_actual_data: true
+          }
+        end
+      end
+
+      points.select! { |point| point[:projected] || point[:has_actual_data] } if @yearly_show_projections
+      { points: points, currency: Current.family.currency, show_projections: @yearly_show_projections }
+    end
+
+    def linear_trend_projection(values, count, floor_at_zero: true)
+      numeric_values = values.map(&:to_f)
+      return Array.new(count, numeric_values.first.to_f) if numeric_values.size < 2
+
+      x_mean = (numeric_values.size - 1) / 2.0
+      y_mean = numeric_values.sum / numeric_values.size
+      denominator = numeric_values.each_index.sum { |index| (index - x_mean)**2 }
+      slope = numeric_values.each_with_index.sum { |value, index| (index - x_mean) * (value - y_mean) } / denominator
+      intercept = y_mean - slope * x_mean
+
+      (0...count).map do |offset|
+        value = intercept + slope * (numeric_values.size + offset)
+        floor_at_zero ? [ value, 0 ].max : value
+      end
+    end
+
+    def yearly_profit_loss_projection(active_points:, projection_count:, income_scope:, expense_scope:, statement:)
+      if active_points.size >= 2
+        return regression_predictions(
+          active_points.pluck(:year),
+          active_points.pluck(:profit_loss),
+          (1..projection_count).map { |offset| @yearly_end_year + offset }
+        )
+      end
+      return [] unless active_points.one?
+
+      range = Date.new(active_points.first[:year], 1, 1)..Date.new(active_points.first[:year], 12, 31)
+      dates = [ income_scope, expense_scope ].flat_map do |scope|
+        scope.in_period(Period.custom(start_date: range.begin, end_date: range.end)).pluck("entries.date")
+      end.compact.map(&:to_date).uniq
+      return [] if dates.empty? || (dates.max - dates.min).to_i < 30
+
+      interval = (dates.max - dates.min).to_i < 90 ? :month : :quarter
+      cursor = interval == :month ? dates.min.beginning_of_month : dates.min.beginning_of_quarter
+      final_date = interval == :month ? dates.max.end_of_month : dates.max.end_of_quarter
+      samples = []
+      while cursor <= final_date
+        bucket_end = interval == :month ? cursor.end_of_month : cursor.end_of_quarter
+        bucket_range = cursor..bucket_end
+        bucket_period = Period.custom(start_date: cursor, end_date: bucket_end)
+        income = statement.totals(transactions_scope: income_scope.in_period(bucket_period), date_range: bucket_range).income_money.amount
+        expense = statement.totals(transactions_scope: expense_scope.in_period(bucket_period), date_range: bucket_range).expense_money.amount
+        samples << [ subannual_index(cursor, interval), income - expense ] if income.nonzero? || expense.nonzero?
+        cursor = bucket_end + 1.day
+      end
+      return [] if samples.size < 2
+
+      periods_per_year = interval == :month ? 12 : 4
+      next_index = samples.last.first + 1
+      predictions = regression_predictions(
+        samples.pluck(0), samples.pluck(1), (next_index...(next_index + projection_count * periods_per_year)).to_a
+      )
+      predictions.each_slice(periods_per_year).map(&:sum)
+    end
+
+    def subannual_index(date, interval)
+      interval == :month ? date.year * 12 + date.month - 1 : date.year * 4 + date.quarter - 1
+    end
+
+    def regression_predictions(x_values, y_values, prediction_xs)
+      return [] if y_values.size < 2
+
+      x_mean = x_values.sum.to_f / x_values.size
+      y_mean = y_values.sum.to_f / y_values.size
+      denominator = x_values.sum { |value| (value - x_mean)**2 }
+      return [] if denominator.zero?
+
+      slope = x_values.zip(y_values).sum { |x, y| (x - x_mean) * (y - y_mean) } / denominator
+      intercept = y_mean - slope * x_mean
+      prediction_xs.map { |x| intercept + slope * x }
     end
 
     def build_cashflow_trend_data

@@ -126,6 +126,74 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
     assert_select "input[name='yearly_include_projected_loans'][value='1'][checked]"
   end
 
+  test "yearly cashflow projects half the selected year count rounded up" do
+    create_transaction(account: @family.accounts.first, amount: -20_000, date: Date.new(2021, 2, 15))
+    create_transaction(account: @family.accounts.first, amount: -10_000, date: Date.new(2026, 2, 15))
+
+    get dashboard_yearly_cashflow_path, params: {
+      yearly_start_year: "2021",
+      yearly_end_year: "2026",
+      yearly_show_projections: "1",
+      yearly_include_projected_loans: "1"
+    }
+
+    assert_response :ok
+    chart = css_select("[data-controller='yearly-cashflow-chart']").first
+    points = JSON.parse(chart["data-yearly-cashflow-chart-data-value"]).fetch("points")
+    assert_equal [ 2021, 2026 ], points.reject { |point| point.fetch("projected") }.pluck("year")
+    projected_points = points.select { |point| point.fetch("projected") }
+    assert_equal [ 2027, 2028, 2029 ], projected_points.pluck("year")
+    assert projected_points.any? { |point| point.fetch("projected_loan_payments").positive? }
+    points.reject { |point| point.fetch("projected") }.each do |point|
+      assert_in_delta point.fetch("income") - point.fetch("expense"), point.fetch("profit_loss"), 0.02
+    end
+    assert projected_points.any? { |point| !point.fetch("profit_loss").zero? }
+    assert_select "input[name='yearly_show_projections'][value='1'][checked]"
+    assert_select "form[data-controller='auto-submit-form'] input[data-auto-submit-form-target='auto'][name='yearly_show_projections']"
+    assert_select "[inert][aria-disabled='true']", minimum: 2
+
+    get dashboard_yearly_cashflow_path, params: {
+      yearly_start_year: "2021",
+      yearly_end_year: "2026",
+      yearly_show_projections: "1",
+      yearly_include_projected_loans: "0"
+    }
+    chart_without_loans = css_select("[data-controller='yearly-cashflow-chart']").first
+    points_without_loans = JSON.parse(chart_without_loans["data-yearly-cashflow-chart-data-value"]).fetch("points")
+    refute_equal projected_points.pluck("profit_loss"), points_without_loans.select { |point| point.fetch("projected") }.pluck("profit_loss")
+  end
+
+  test "yearly cashflow uses a quarterly trend when only one populated year is available" do
+    create_transaction(account: @family.accounts.first, amount: -1_000, date: Date.new(2025, 1, 15))
+    create_transaction(account: @family.accounts.first, amount: -2_000, date: Date.new(2025, 7, 15))
+
+    get dashboard_yearly_cashflow_path, params: {
+      yearly_start_year: "2025",
+      yearly_end_year: "2025",
+      yearly_show_projections: "1"
+    }
+
+    chart = css_select("[data-controller='yearly-cashflow-chart']").first
+    points = JSON.parse(chart["data-yearly-cashflow-chart-data-value"]).fetch("points")
+    assert_equal [ 2026 ], points.select { |point| point.fetch("projected") }.pluck("year")
+    assert points.last.fetch("profit_loss").nonzero?
+  end
+
+  test "yearly cashflow does not project from less than one month of data" do
+    create_transaction(account: @family.accounts.first, amount: -1_000, date: Date.new(2024, 1, 10))
+    create_transaction(account: @family.accounts.first, amount: -1_500, date: Date.new(2024, 1, 20))
+
+    get dashboard_yearly_cashflow_path, params: {
+      yearly_start_year: "2024",
+      yearly_end_year: "2024",
+      yearly_show_projections: "1"
+    }
+
+    chart = css_select("[data-controller='yearly-cashflow-chart']").first
+    points = JSON.parse(chart["data-yearly-cashflow-chart-data-value"]).fetch("points")
+    assert_empty points.select { |point| point.fetch("projected") }
+  end
+
   test "update_preferences persists dashboard section layout height" do
     patch "/dashboard/preferences", params: {
       preferences: { dashboard_section_layout: { net_worth_chart: { height: "compact" } } }

@@ -103,11 +103,13 @@ en:
         income_categories: "Income categories"
         expense_categories: "Expense categories"
         include_projected_loans: "Include projected loan payments"
+        show_projections: "Show projections"
         apply: "Apply filters"
         income: "Income"
         spending: "Spending"
         profit: "Profit"
         loss: "Loss"
+        projected: "Projected"
       date_range:
         from: "From"
         to: "To"

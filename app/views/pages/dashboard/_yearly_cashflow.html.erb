@@ -1,9 +1,9 @@
-<%# locals: (chart_data:, start_year:, end_year:, include_projected_loans:, categories:, income_category_ids:, expense_category_ids:) %>
+<%# locals: (chart_data:, start_year:, end_year:, include_projected_loans:, show_projections:, categories:, income_category_ids:, expense_category_ids:) %>
 
 <%= turbo_frame_tag "yearly_cashflow" do %>
   <div class="px-4 space-y-4">
-    <%= form_with url: dashboard_yearly_cashflow_path, method: :get, data: { turbo_frame: "yearly_cashflow" }, class: "space-y-3 rounded-lg bg-surface-inset p-3" do |form| %>
-      <div class="flex flex-wrap items-end gap-3">
+    <%= form_with url: dashboard_yearly_cashflow_path, method: :get, data: { turbo_frame: "yearly_cashflow", controller: "auto-submit-form" }, class: "space-y-3 rounded-lg bg-surface-inset p-3" do |form| %>
+      <div class="flex flex-wrap items-end gap-3 transition-opacity <%= 'pointer-events-none select-none opacity-45' if show_projections %>" <%= tag.attributes(inert: true, aria: { disabled: true }) if show_projections %>>
         <div>
           <%= form.label :yearly_start_year, t("pages.dashboard.yearly_cashflow.from_year"), class: "block text-xs font-medium text-secondary mb-1" %>
           <%= form.number_field :yearly_start_year, value: start_year, required: true, min: 1, max: 9999, step: 1, class: "w-32 px-3 py-2 border border-secondary rounded-lg text-sm bg-container text-primary" %>
@@ -15,8 +15,9 @@
       </div>
 
       <div class="flex flex-wrap items-center gap-2 border-t border-primary pt-3">
-        <% { yearly_income_category_ids: income_category_ids, yearly_expense_category_ids: expense_category_ids }.each do |field, selected_ids| %>
-          <details class="relative">
+        <div class="flex grow flex-wrap items-center gap-2 transition-opacity <%= 'pointer-events-none select-none opacity-45' if show_projections %>" <%= tag.attributes(inert: true, aria: { disabled: true }) if show_projections %>>
+          <% { yearly_income_category_ids: income_category_ids, yearly_expense_category_ids: expense_category_ids }.each do |field, selected_ids| %>
+            <details class="relative">
             <summary class="list-none cursor-pointer px-3 py-2 border border-secondary rounded-lg text-sm font-medium text-primary bg-container hover:bg-container-inset-hover [&::-webkit-details-marker]:hidden">
               <%= t("pages.dashboard.yearly_cashflow.#{field.to_s.delete_prefix('yearly_').delete_suffix('_category_ids')}_categories") %>
               <% if selected_ids.any? %><span class="text-secondary">(<%= selected_ids.size %>)</span><% end %>
@@ -29,18 +30,27 @@
                 </label>
               <% end %>
             </div>
-          </details>
-        <% end %>
+            </details>
+          <% end %>
 
-        <label class="inline-flex items-center gap-2 px-2 py-2 text-sm text-primary">
-          <%= hidden_field_tag :yearly_include_projected_loans, "0" %>
-          <%= check_box_tag :yearly_include_projected_loans, "1", include_projected_loans %>
-          <span><%= t("pages.dashboard.yearly_cashflow.include_projected_loans") %></span>
+          <label class="inline-flex items-center gap-2 px-2 py-2 text-sm text-primary">
+            <%= hidden_field_tag :yearly_include_projected_loans, "0" %>
+            <%= check_box_tag :yearly_include_projected_loans, "1", include_projected_loans %>
+            <span><%= t("pages.dashboard.yearly_cashflow.include_projected_loans") %></span>
+          </label>
+
+          <div class="sm:ml-auto">
+            <%= render DS::Button.new(text: t("pages.dashboard.yearly_cashflow.apply"), type: :submit) %>
+          </div>
+        </div>
+
+        <label class="inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors <%= show_projections ? 'border-primary bg-container text-primary shadow-border-xs' : 'border-secondary bg-transparent text-secondary hover:bg-container-inset-hover hover:text-primary' %>">
+          <%= hidden_field_tag :yearly_show_projections, "0" %>
+          <%= check_box_tag :yearly_show_projections, "1", show_projections, class: "sr-only", data: { "auto-submit-form-target": "auto", "autosubmit-debounce-timeout": "0" } %>
+          <%= icon("bar-chart-2", size: "sm") %>
+          <span><%= t("pages.dashboard.yearly_cashflow.show_projections") %></span>
         </label>
 
-        <div class="sm:ml-auto">
-          <%= render DS::Button.new(text: t("pages.dashboard.yearly_cashflow.apply"), type: :submit) %>
-        </div>
       </div>
     <% end %>
 
