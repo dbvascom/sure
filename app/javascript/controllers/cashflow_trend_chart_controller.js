@@ -15,7 +15,6 @@ export default class extends Controller {
 
   disconnect() {
     this.resizeObserver?.disconnect();
-    d3.select(this.element).on("click.event-popup", null);
   }
 
   draw() {
@@ -29,8 +28,11 @@ export default class extends Controller {
 
     const width = this.element.clientWidth;
     const height = this.element.clientHeight;
-    const margin = { top: 30, right: 24, bottom: 42, left: 64 };
+    const margin = { top: 30, right: 24, bottom: 60, left: 64 };
     const innerWidth = width - margin.left - margin.right;
+    const eventMarkers = this.layoutEventMarkers(this.dataValue.events || [], innerWidth);
+    const eventLaneCount = d3.max(eventMarkers, (marker) => marker.lane + 1) || 0;
+    margin.bottom += Math.max(0, eventLaneCount - 1) * 14;
     const innerHeight = height - margin.top - margin.bottom;
 
     const svg = d3
@@ -81,7 +83,7 @@ export default class extends Controller {
     this.drawLine(group, points, x, y, "income", "var(--color-success)");
     this.drawLine(group, points, x, y, "expense", "var(--color-destructive)");
     this.drawTooltip(group, points, x, innerWidth, innerHeight, currency);
-    this.drawEvents(group, x, innerHeight);
+    this.drawEvents(group, eventMarkers, innerHeight);
   }
 
   drawGap(group, points, x, y) {
@@ -111,43 +113,61 @@ export default class extends Controller {
       .attr("d", d3.line().x((point) => x(point.parsedDate)).y((point) => y(point[key])));
   }
 
-  drawEvents(group, x, innerHeight) {
-    const popup = d3
+  layoutEventMarkers(events, innerWidth) {
+    const eventScale = d3
+      .scaleTime()
+      .domain([parseDate(this.dataValue.start_date), parseDate(this.dataValue.end_date)])
+      .range([0, innerWidth]);
+    const lastXByLane = [];
+
+    return events
+      .map((event) => ({ event, x: eventScale(parseDate(event.date)) }))
+      .sort((left, right) => left.x - right.x)
+      .map((marker) => {
+        let lane = lastXByLane.findIndex((lastX) => marker.x - lastX >= 18);
+        if (lane === -1) lane = lastXByLane.length;
+        lastXByLane[lane] = marker.x;
+        return { ...marker, lane };
+      });
+  }
+
+  drawEvents(group, markers, innerHeight) {
+    const tooltip = d3
       .select(this.element)
       .append("div")
       .attr("class", `${CHART_TOOLTIP_CLASSES} opacity-0 top-0 max-w-72`)
-      .style("pointer-events", "auto")
-      .attr("role", "dialog")
-      .attr("aria-label", "Timeline event details")
-      .on("click", (clickEvent) => clickEvent.stopPropagation());
-    const events = this.dataValue.events || [];
+      .style("pointer-events", "none")
+      .attr("role", "tooltip")
+      .attr("aria-hidden", "true");
 
-    d3.select(this.element).on("click.event-popup", () => popup.style("opacity", 0));
+    markers.forEach(({ event, x: eventX, lane }) => {
+      const eventY = innerHeight + 30 + lane * 14;
+      group
+        .append("line")
+        .attr("x1", eventX)
+        .attr("x2", eventX)
+        .attr("y1", innerHeight + 4)
+        .attr("y2", eventY - 5)
+        .attr("stroke", "var(--color-border-secondary)")
+        .attr("stroke-dasharray", "2 2")
+        .attr("pointer-events", "none");
 
-    events.forEach((event) => {
-      const eventX = x(parseDate(event.date));
       const dot = group
         .append("circle")
         .attr("cx", eventX)
-        .attr("cy", innerHeight)
+        .attr("cy", eventY)
         .attr("r", 4)
         .attr("fill", "var(--color-text-primary)")
         .attr("stroke", "transparent")
-        .attr("stroke-width", 12)
-        .style("cursor", "pointer")
+        .attr("stroke-width", 8)
+        .style("cursor", "help")
         .attr("tabindex", 0)
-        .attr("role", "button")
+        .attr("role", "img")
         .attr("aria-label", `${event.title}, ${this.formattedEventDate(event.date)}`)
-        .on("click", (clickEvent) => {
-          clickEvent.stopPropagation();
-          this.showEventPopup(popup, event, dot.node());
-        })
-        .on("keydown", (keyEvent) => {
-          if (keyEvent.key !== "Enter" && keyEvent.key !== " ") return;
-          keyEvent.preventDefault();
-          keyEvent.stopPropagation();
-          this.showEventPopup(popup, event, dot.node());
-        });
+        .on("mouseenter", () => this.showEventTooltip(tooltip, event, dot.node()))
+        .on("focus", () => this.showEventTooltip(tooltip, event, dot.node()))
+        .on("mouseleave", () => this.hideEventTooltip(tooltip))
+        .on("blur", () => this.hideEventTooltip(tooltip));
     });
   }
 
@@ -155,33 +175,28 @@ export default class extends Controller {
     return new Intl.DateTimeFormat(undefined, { dateStyle: "long" }).format(parseDate(date));
   }
 
-  showEventPopup(popup, event, dotNode) {
-    popup.selectAll("*").remove();
-
-    const header = popup.append("div").attr("class", "flex items-start justify-between gap-3");
-    header.append("p").attr("class", "text-sm font-medium text-primary").text(event.title);
-    header
-      .append("button")
-      .attr("type", "button")
-      .attr("class", "text-secondary hover:text-primary text-base leading-none")
-      .attr("aria-label", "Close event details")
-      .text("×")
-      .on("click", () => popup.style("opacity", 0));
-    popup.append("p").attr("class", "text-xs text-secondary mt-1").text(this.formattedEventDate(event.date));
+  showEventTooltip(tooltip, event, dotNode) {
+    tooltip.selectAll("*").remove();
+    tooltip.append("p").attr("class", "text-sm font-medium text-primary").text(event.title);
+    tooltip.append("p").attr("class", "text-xs text-secondary mt-1").text(this.formattedEventDate(event.date));
     if (event.description) {
-      popup.append("p").attr("class", "text-xs text-secondary mt-2 whitespace-normal").text(event.description);
+      tooltip.append("p").attr("class", "text-xs text-secondary mt-2 whitespace-normal").text(event.description);
     }
 
-    popup.style("opacity", 1);
+    tooltip.attr("aria-hidden", "false").style("opacity", 1);
     const chartRect = this.element.getBoundingClientRect();
     const dotRect = dotNode.getBoundingClientRect();
-    const popupWidth = popup.node()?.offsetWidth || 240;
-    const popupHeight = popup.node()?.offsetHeight || 100;
+    const tooltipWidth = tooltip.node()?.offsetWidth || 240;
+    const tooltipHeight = tooltip.node()?.offsetHeight || 100;
     const dotX = dotRect.left - chartRect.left + dotRect.width / 2;
     const dotY = dotRect.top - chartRect.top;
-    const left = Math.min(dotX + 10, this.element.clientWidth - popupWidth - 8);
-    const top = Math.max(8, dotY - popupHeight - 10);
-    popup.style("left", `${Math.max(8, left)}px`).style("top", `${top}px`);
+    const left = Math.min(dotX + 10, this.element.clientWidth - tooltipWidth - 8);
+    const top = Math.max(8, dotY - tooltipHeight - 10);
+    tooltip.style("left", `${Math.max(8, left)}px`).style("top", `${top}px`);
+  }
+
+  hideEventTooltip(tooltip) {
+    tooltip.attr("aria-hidden", "true").style("opacity", 0);
   }
 
   drawTooltip(group, points, x, width, height, currency) {
