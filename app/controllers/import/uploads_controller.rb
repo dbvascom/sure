@@ -49,10 +49,20 @@ class Import::UploadsController < ApplicationController
 
       content = uploaded.read
       uploaded.rewind
+      begin
+        content = SureImport::ArchiveReader.read(content, filename: uploaded.original_filename)
+      rescue SureImport::ArchiveReader::InvalidArchiveError
+        flash.now[:alert] = t("import.uploads.sure_import.ndjson_invalid", default: "Must be a valid Sure export ZIP or NDJSON file")
+        render :show, status: :unprocessable_entity
+        return
+      end
 
       if ndjson_valid?(content)
-        uploaded.rewind
-        @import.ndjson_file.attach(uploaded)
+        @import.ndjson_file.attach(
+          io: StringIO.new(content),
+          filename: "sure-import.ndjson",
+          content_type: "application/x-ndjson"
+        )
         @import.sync_ndjson_rows_count!
         redirect_to import_path(@import), notice: t("imports.create.ndjson_uploaded")
       else

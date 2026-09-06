@@ -31,7 +31,7 @@ class Family::DataImporter
     end
   end
 
-  SUPPORTED_TYPES = %w[Account Balance Category Tag Merchant RecurringTransaction Transaction Transfer RejectedTransfer Trade Holding Valuation Budget BudgetCategory Rule].freeze
+  SUPPORTED_TYPES = %w[Account Balance Category Tag TimelineEvent Merchant RecurringTransaction Transaction Transfer RejectedTransfer Trade Holding Valuation Goal Budget BudgetCategory Rule].freeze
   ACCOUNTABLE_TYPE_CLASSES = {
     "Depository" => Depository, "Investment" => Investment, "Crypto" => Crypto,
     "Property" => Property, "Vehicle" => Vehicle, "OtherAsset" => OtherAsset,
@@ -46,9 +46,11 @@ class Family::DataImporter
     accounts: "Account",
     categories: "Category",
     tags: "Tag",
+    timeline_events: "TimelineEvent",
     merchants: "Merchant",
     recurring_transactions: "RecurringTransaction",
     transactions: "Transaction",
+    goals: "Goal",
     budgets: "Budget",
     securities: "Security",
     rules: "Rule"
@@ -58,6 +60,7 @@ class Family::DataImporter
     "Balance" => "balances",
     "Category" => "categories",
     "Tag" => "tags",
+    "TimelineEvent" => "timeline_events",
     "Merchant" => "merchants",
     "RecurringTransaction" => "recurring_transactions",
     "Transaction" => "transactions",
@@ -66,6 +69,7 @@ class Family::DataImporter
     "Trade" => "trades",
     "Holding" => "holdings",
     "Valuation" => "valuations",
+    "Goal" => "goals",
     "Budget" => "budgets",
     "BudgetCategory" => "budget_categories",
     "Rule" => "rules"
@@ -81,9 +85,11 @@ class Family::DataImporter
       accounts: {},
       categories: {},
       tags: {},
+      timeline_events: {},
       merchants: {},
       recurring_transactions: {},
       transactions: {},
+      goals: {},
       budgets: {},
       securities: {},
       rules: {}
@@ -105,6 +111,7 @@ class Family::DataImporter
       import_balances(records["Balance"] || [])
       import_categories(records["Category"] || [])
       import_tags(records["Tag"] || [])
+      import_timeline_events(records["TimelineEvent"] || [])
       import_merchants(records["Merchant"] || [])
       import_recurring_transactions(records["RecurringTransaction"] || [])
       import_transactions(records["Transaction"] || [])
@@ -113,6 +120,7 @@ class Family::DataImporter
       import_trades(records["Trade"] || [])
       import_holdings(records["Holding"] || [])
       import_valuations(records["Valuation"] || [])
+      import_goals(records["Goal"] || [])
       import_budgets(records["Budget"] || [])
       import_budget_categories(records["BudgetCategory"] || [])
       import_rules(records["Rule"] || [])
@@ -291,16 +299,14 @@ class Family::DataImporter
           accountable = accountable_class.new
           accountable.subtype = accountable_data["subtype"] if accountable.respond_to?(:subtype=) && accountable_data["subtype"]
 
-          # Copy any other accountable attributes
-          safe_accountable_attrs = %w[subtype locked_attributes]
-          safe_accountable_attrs.each do |attr|
-            if accountable.respond_to?("#{attr}=") && accountable_data[attr].present?
-              accountable.send("#{attr}=", accountable_data[attr])
-            end
-          end
-
           account = @family.accounts.build(accountable: accountable)
         end
+
+
+        # Restore type-specific account data (for example loan interest rate,
+        # rate type and term) without carrying database identity/timestamps.
+        safe_accountable_attrs = accountable.class.attribute_names - %w[id created_at updated_at]
+        accountable.assign_attributes(accountable_data.slice(*safe_accountable_attrs))
 
         account.assign_attributes(
           name: data["name"],
@@ -450,6 +456,26 @@ class Family::DataImporter
         tag.save!
         map_source!(:tags, old_id, tag)
         increment_summary("Tag", created ? :created : :updated)
+      end
+    end
+
+    def import_timeline_events(records)
+      records.each do |record|
+        data = record["data"]
+        old_id = data["id"]
+        require_source_id!("TimelineEvent", old_id)
+
+        event = mapped_record(:timeline_events, old_id, @family.timeline_events, record_type: "TimelineEvent")
+        created = event.blank?
+        event ||= @family.timeline_events.build
+        event.assign_attributes(
+          title: data["title"],
+          description: data["description"],
+          occurred_on: Date.parse(data["occurred_on"].to_s)
+        )
+        event.save!
+        map_source!(:timeline_events, old_id, event)
+        increment_summary("TimelineEvent", created ? :created : :updated)
       end
     end
 
@@ -959,6 +985,67 @@ class Family::DataImporter
       Date.parse(value.to_s)
     rescue Date::Error
       nil
+    end
+
+    def import_goals(records)
+      records.each do |record|
+        data = record["data"] || {}
+        old_id = data["id"]
+        require_source_id!("Goal", old_id)
+
+        goal = mapped_record(:goals, old_id, @family.goals, record_type: "Goal")
+        created = goal.blank?
+        goal ||= @family.goals.build
+        goal.assign_attributes(
+          name: data["name"],
+          target_amount: data["target_amount"]&.to_d,
+          currency: data["currency"] || @family.currency,
+          target_date: parse_import_date(data["target_date"]),
+          color: data["color"],
+          icon: data["icon"],
+          notes: data["notes"],
+          state: data["state"],
+          progress_basis: data["progress_basis"]
+        )
+
+        goal.goal_pledges.destroy_all unless created
+        goal.goal_accounts.destroy_all unless created
+        (data["goal_accounts"] || []).each do |goal_account_data|
+          account_id = mapped_id(:accounts, goal_account_data["account_id"], record_type: "Goal")
+          next unless account_id
+
+          goal.goal_accounts.build(
+            account_id: account_id,
+            allocated_amount: goal_account_data["allocated_amount"]&.to_d
+          )
+        end
+
+        goal.save!
+        map_source!(:goals, old_id, goal)
+
+        (data["goal_pledges"] || []).each do |pledge_data|
+          account_id = mapped_id(:accounts, pledge_data["account_id"], record_type: "Goal")
+          next unless account_id
+
+          matched_transaction_id = mapped_id(
+            :transactions,
+            pledge_data["matched_transaction_id"],
+            record_type: "Goal",
+            required: false
+          )
+          goal.goal_pledges.create!(
+            account_id: account_id,
+            amount: pledge_data["amount"].to_d,
+            currency: pledge_data["currency"] || goal.currency,
+            kind: pledge_data["kind"],
+            status: pledge_data["status"],
+            expires_at: pledge_data["expires_at"],
+            matched_transaction_id: matched_transaction_id
+          )
+        end
+
+        increment_summary("Goal", created ? :created : :updated)
+      end
     end
 
     def import_budgets(records)

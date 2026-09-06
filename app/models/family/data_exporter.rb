@@ -2,7 +2,7 @@ require "zip"
 require "csv"
 
 class Family::DataExporter
-  EXPORT_VERSION = 2
+  EXPORT_VERSION = 3
 
   def initialize(family)
     @family = family
@@ -284,6 +284,14 @@ class Family::DataExporter
         }.to_json
       end
 
+      # Export reusable family timeline events.
+      @family.timeline_events.chronological.find_each do |event|
+        lines << {
+          type: "TimelineEvent",
+          data: event.as_json
+        }.to_json
+      end
+
       # Export merchants (only family merchants)
       @family.merchants.find_each do |merchant|
         lines << {
@@ -432,6 +440,25 @@ class Family::DataExporter
             created_at: entry.created_at,
             updated_at: entry.updated_at
           }
+        }.to_json
+      end
+
+      # Export goals with their account allocations and pledge history. These
+      # references are remapped to the target family's imported records.
+      @family.goals.includes(:goal_accounts, :goal_pledges).find_each do |goal|
+        lines << {
+          type: "Goal",
+          data: goal.as_json.merge(
+            "goal_accounts" => goal.goal_accounts.map do |goal_account|
+              {
+                "account_id" => goal_account.account_id,
+                "allocated_amount" => goal_account.allocated_amount
+              }
+            end,
+            "goal_pledges" => goal.goal_pledges.map do |pledge|
+              pledge.as_json.except("goal_id")
+            end
+          )
         }.to_json
       end
 

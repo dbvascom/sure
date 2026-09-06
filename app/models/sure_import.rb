@@ -10,6 +10,7 @@ class SureImport < Import
     "Balance" => :balances,
     "Category" => :categories,
     "Tag" => :tags,
+    "TimelineEvent" => :timeline_events,
     "Merchant" => :merchants,
     "RecurringTransaction" => :recurring_transactions,
     "Transaction" => :transactions,
@@ -18,6 +19,7 @@ class SureImport < Import
     "Trade" => :trades,
     "Holding" => :holdings,
     "Valuation" => :valuations,
+    "Goal" => :goals,
     "Budget" => :budgets,
     "BudgetCategory" => :budget_categories,
     "Rule" => :rules

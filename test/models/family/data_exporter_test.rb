@@ -177,7 +177,7 @@ class Family::DataExporterTest < ActiveSupport::TestCase
 
       # Check version marker
       version_txt = zip.read("version.txt")
-      assert_includes version_txt, "export_version: 2"
+      assert_includes version_txt, "export_version: 3"
       refute_includes version_txt, "csv_export_version"
 
       # Check transactions.csv
@@ -198,6 +198,69 @@ class Family::DataExporterTest < ActiveSupport::TestCase
       rules_csv = zip.read("rules.csv")
       assert rules_csv.include?("name,resource_type,active,effective_date,conditions,actions")
     end
+  end
+
+
+  test "export archive round trips timeline events and loan terms into another family" do
+    event = @family.timeline_events.create!(
+      title: "Moved office",
+      occurred_on: Date.new(2022, 2, 15),
+      description: "Opened the new headquarters"
+    )
+    loan = @family.accounts.create!(
+      name: "Office loan",
+      accountable: Loan.new(
+        subtype: "business",
+        rate_type: "fixed",
+        interest_rate: 4.75,
+        term_months: 60,
+        initial_balance: 20_000
+      ),
+      balance: 20_000,
+      currency: "USD"
+    )
+    goal = @family.goals.build(
+      name: "New office reserve",
+      target_amount: 50_000,
+      currency: "USD",
+      target_date: Date.new(2027, 12, 31),
+      notes: "Cash reserve for the next move"
+    )
+    goal.goal_accounts.build(account: @account, allocated_amount: 750)
+    goal.save!
+    goal.goal_pledges.create!(
+      account: @account,
+      amount: 125,
+      currency: "USD",
+      kind: "manual_save",
+      status: "cancelled",
+      expires_at: 1.month.from_now
+    )
+
+    zip_data = @exporter.generate_export
+    ndjson = nil
+    Zip::File.open_buffer(zip_data) { |zip| ndjson = zip.read("all.ndjson") }
+    Family::DataImporter.new(@other_family, ndjson).import!
+
+    imported_event = @other_family.timeline_events.find_by!(title: event.title)
+    assert_equal event.occurred_on, imported_event.occurred_on
+    assert_equal event.description, imported_event.description
+
+    imported_loan = @other_family.accounts.find_by!(name: loan.name).loan
+    assert_equal "business", imported_loan.subtype
+    assert_equal "fixed", imported_loan.rate_type
+    assert_equal 4.75, imported_loan.interest_rate.to_f
+    assert_equal 60, imported_loan.term_months
+    assert_equal 20_000, imported_loan.initial_balance.to_f
+
+    imported_goal = @other_family.goals.find_by!(name: goal.name)
+    assert_equal goal.target_amount, imported_goal.target_amount
+    assert_equal goal.target_date, imported_goal.target_date
+    assert_equal goal.notes, imported_goal.notes
+    assert_equal 750, imported_goal.goal_accounts.sole.allocated_amount.to_f
+    assert_equal @other_family.accounts.find_by!(name: @account.name), imported_goal.linked_accounts.sole
+    assert_equal 125, imported_goal.goal_pledges.sole.amount.to_f
+    assert_equal "cancelled", imported_goal.goal_pledges.sole.status
   end
 
   test "exports transaction CSV rows with restored legacy ISO date stored amount account name and comma tags" do

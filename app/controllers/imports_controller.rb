@@ -231,13 +231,19 @@ class ImportsController < ApplicationController
       end
 
       ext = File.extname(file.original_filename.to_s).downcase
-      unless ext.in?(%w[.ndjson .json])
+      unless ext.in?(%w[.ndjson .json .zip])
         redirect_to new_import_path, alert: t("imports.create.invalid_ndjson_file_type")
         return
       end
 
       content = file.read
       file.rewind
+      begin
+        content = SureImport::ArchiveReader.read(content, filename: file.original_filename)
+      rescue SureImport::ArchiveReader::InvalidArchiveError
+        redirect_to new_import_path, alert: t("imports.create.invalid_ndjson_file_type")
+        return
+      end
       unless SureImport.valid_ndjson_first_line?(content)
         redirect_to new_import_path, alert: t("imports.create.invalid_ndjson_file_type")
         return
@@ -246,8 +252,8 @@ class ImportsController < ApplicationController
       import = Current.family.imports.create!(type: "SureImport")
       import.ndjson_file.attach(
         io: StringIO.new(content),
-        filename: file.original_filename,
-        content_type: file.content_type
+        filename: "sure-import.ndjson",
+        content_type: "application/x-ndjson"
       )
       import.sync_ndjson_rows_count!
 
