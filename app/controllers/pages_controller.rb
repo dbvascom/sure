@@ -231,9 +231,8 @@ class PagesController < ApplicationController
     end
 
     def set_cashflow_trend
-      @trend_start_date = parse_trend_date(:trend_start_date) || 5.years.ago.to_date
-      @trend_end_date = parse_trend_date(:trend_end_date) || Date.current
-      @trend_start_date, @trend_end_date = @trend_end_date, @trend_start_date if @trend_start_date > @trend_end_date
+      @trend_start_date = @period.start_date
+      @trend_end_date = @period.end_date
       @trend_interval = params[:trend_interval].presence_in(%w[month quarter year]) || "month"
       @include_projected_loans = ActiveModel::Type::Boolean.new.cast(params[:include_projected_loans])
       @income_category_ids = valid_trend_category_ids(:income_category_ids)
@@ -267,11 +266,14 @@ class PagesController < ApplicationController
     end
 
     def set_yearly_cashflow
-      @yearly_start_year = parse_year(:yearly_start_year) || Date.current.year - 5
-      @yearly_end_year = parse_year(:yearly_end_year) || Date.current.year
-      @yearly_start_year, @yearly_end_year = @yearly_end_year, @yearly_start_year if @yearly_start_year > @yearly_end_year
+      @yearly_start_year = @period.start_date.year
+      @yearly_end_year = @period.end_date.year
       @yearly_include_projected_loans = ActiveModel::Type::Boolean.new.cast(params[:yearly_include_projected_loans])
-      @yearly_show_projections = ActiveModel::Type::Boolean.new.cast(params[:yearly_show_projections])
+      @yearly_projections_available = @yearly_start_year != @yearly_end_year
+      @yearly_show_projections = @yearly_projections_available && ActiveModel::Type::Boolean.new.cast(params[:yearly_show_projections])
+      @yearly_projection_method = params[:yearly_projection_method].presence_in(%w[linear weighted custom]) || "weighted"
+      @yearly_recency_decay = bounded_float_param(:yearly_recency_decay, default: 0.5, range: 0.05..1.0)
+      @yearly_trend_damping = bounded_float_param(:yearly_trend_damping, default: 0.7, range: 0.0..0.95)
       @yearly_income_category_ids = valid_trend_category_ids(:yearly_income_category_ids)
       @yearly_expense_category_ids = valid_trend_category_ids(:yearly_expense_category_ids)
       @yearly_categories = Current.family.categories.alphabetically_by_hierarchy
@@ -281,10 +283,16 @@ class PagesController < ApplicationController
     def yearly_cashflow_locals
       {
         chart_data: @yearly_cashflow_data,
+        start_date: @period.start_date,
+        end_date: @period.end_date,
         start_year: @yearly_start_year,
         end_year: @yearly_end_year,
         include_projected_loans: @yearly_include_projected_loans,
         show_projections: @yearly_show_projections,
+        projections_available: @yearly_projections_available,
+        projection_method: @yearly_projection_method,
+        recency_decay: @yearly_recency_decay,
+        trend_damping: @yearly_trend_damping,
         categories: @yearly_categories,
         income_category_ids: @yearly_income_category_ids,
         expense_category_ids: @yearly_expense_category_ids
@@ -295,6 +303,13 @@ class PagesController < ApplicationController
       Integer(params[key], 10) if params[key].present?
     rescue ArgumentError
       nil
+    end
+
+    def bounded_float_param(key, default:, range:)
+      value = Float(params[key])
+      range.cover?(value) ? value : default
+    rescue ArgumentError, TypeError
+      default
     end
 
     def build_yearly_cashflow_data
@@ -391,11 +406,14 @@ class PagesController < ApplicationController
 
     def yearly_profit_loss_projection(active_points:, projection_count:, income_scope:, expense_scope:, statement:)
       if active_points.size >= 2
-        return regression_predictions(
-          active_points.pluck(:year),
-          active_points.pluck(:profit_loss),
-          (1..projection_count).map { |offset| @yearly_end_year + offset }
-        )
+        years = active_points.pluck(:year)
+        values = active_points.pluck(:profit_loss)
+        prediction_years = (1..projection_count).map { |offset| @yearly_end_year + offset }
+        return regression_predictions(years, values, prediction_years) if @yearly_projection_method == "linear"
+
+        options = @yearly_projection_method == "custom" ?
+          { recency_decay: @yearly_recency_decay, damping: @yearly_trend_damping } : {}
+        return damped_trend_predictions(years, values, prediction_years, **options)
       end
       return [] unless active_points.one?
 
@@ -426,6 +444,31 @@ class PagesController < ApplicationController
         samples.pluck(0), samples.pluck(1), (next_index...(next_index + projection_count * periods_per_year)).to_a
       )
       predictions.each_slice(periods_per_year).map(&:sum)
+    end
+
+    # Fits a recency-weighted trend, then reduces its effect for every year into
+    # the future.  This keeps an older outlier from dominating distant forecasts.
+    def damped_trend_predictions(x_values, y_values, prediction_xs, recency_decay: 0.5, damping: 0.7)
+      return [] if y_values.size < 2
+
+      weights = y_values.each_index.map { |index| recency_decay**(y_values.size - index - 1) }
+      weight_total = weights.sum
+      x_mean = x_values.zip(weights).sum { |x, weight| x * weight } / weight_total
+      y_mean = y_values.zip(weights).sum { |y, weight| y * weight } / weight_total
+      denominator = x_values.zip(weights).sum { |x, weight| weight * (x - x_mean)**2 }
+      return [] if denominator.zero?
+
+      slope = x_values.zip(y_values, weights).sum do |x, y, weight|
+        weight * (x - x_mean) * (y - y_mean)
+      end / denominator
+      last_x = x_values.last
+      last_y = y_values.last
+
+      prediction_xs.map do |prediction_x|
+        periods_ahead = prediction_x - last_x
+        damped_periods = (1..periods_ahead).sum { |period| damping**period }
+        last_y + slope * damped_periods
+      end
     end
 
     def subannual_index(date, interval)

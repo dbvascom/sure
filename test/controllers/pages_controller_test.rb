@@ -12,6 +12,7 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
   test "dashboard" do
     get root_path
     assert_response :ok
+    assert_select "button[data-dashboard-drag-handle]"
   end
 
   test "dashboard accepts a custom date range" do
@@ -38,7 +39,7 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
   test "dashboard renders independently filtered income and spending chart" do
     event = @family.timeline_events.create!(title: "Moved office", occurred_on: Date.new(2025, 2, 15))
 
-    get root_path, params: { trend_start_date: "2025-01-01", trend_end_date: "2025-12-31", trend_interval: "quarter" }
+    get root_path, params: { period: "custom", start_date: "2025-01-01", end_date: "2025-12-31", trend_interval: "quarter" }
 
     assert_response :ok
     assert_select "turbo-frame#cashflow_trend"
@@ -53,7 +54,7 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
     create_transaction(account: @family.accounts.first, amount: -10_000, date: Date.new(2025, 1, 15))
     create_transaction(account: @family.accounts.first, amount: -30_000, date: Date.new(2025, 2, 15))
 
-    get dashboard_cashflow_trend_path, params: { trend_start_date: "2025-01-01", trend_end_date: "2025-03-31" }
+    get dashboard_cashflow_trend_path, params: { period: "custom", start_date: "2025-01-01", end_date: "2025-03-31" }
 
     assert_response :ok
     chart = css_select("[data-controller='cashflow-trend-chart']").first
@@ -69,7 +70,7 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
   test "cashflow trend endpoint includes events in the selected range" do
     @family.timeline_events.create!(title: "Moved office", occurred_on: Date.new(2022, 2, 15))
 
-    get dashboard_cashflow_trend_path, params: { trend_start_date: "2022-01-01", trend_end_date: "2022-12-31" }
+    get dashboard_cashflow_trend_path, params: { period: "custom", start_date: "2022-01-01", end_date: "2022-12-31" }
 
     assert_response :ok
     chart = css_select("[data-controller='cashflow-trend-chart']").first
@@ -82,8 +83,9 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
     end_date = start_date.end_of_month
 
     get dashboard_cashflow_trend_path, params: {
-      trend_start_date: start_date.iso8601,
-      trend_end_date: end_date.iso8601,
+      period: "custom",
+      start_date: start_date.iso8601,
+      end_date: end_date.iso8601,
       include_projected_loans: "1"
     }
 
@@ -96,12 +98,12 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "dashboard renders an independent yearly income and spending bar chart" do
-    get root_path, params: { yearly_start_year: "2022", yearly_end_year: "2025" }
+    get root_path, params: { period: "custom", start_date: "2022-06-15", end_date: "2025-02-10" }
 
     assert_response :ok
     assert_select "turbo-frame#yearly_cashflow"
-    assert_select "input[name='yearly_start_year'][value='2022']"
-    assert_select "input[name='yearly_end_year'][value='2025']"
+    assert_select "form#dashboard_filters"
+    assert_select "turbo-frame#yearly_cashflow input[form='dashboard_filters']"
     chart = css_select("[data-controller='yearly-cashflow-chart']").first
     data = JSON.parse(chart["data-yearly-cashflow-chart-data-value"])
     assert_equal [ 2022, 2023, 2024, 2025 ], data.fetch("points").pluck("year")
@@ -114,8 +116,9 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
 
   test "yearly cashflow normalizes reversed years and supports projected loans" do
     get dashboard_yearly_cashflow_path, params: {
-      yearly_start_year: "2025",
-      yearly_end_year: "2022",
+      period: "custom",
+      start_date: "2025-12-31",
+      end_date: "2022-01-01",
       yearly_include_projected_loans: "1"
     }
 
@@ -131,8 +134,9 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
     create_transaction(account: @family.accounts.first, amount: -10_000, date: Date.new(2026, 2, 15))
 
     get dashboard_yearly_cashflow_path, params: {
-      yearly_start_year: "2021",
-      yearly_end_year: "2026",
+      period: "custom",
+      start_date: "2021-01-01",
+      end_date: "2026-12-31",
       yearly_show_projections: "1",
       yearly_include_projected_loans: "1"
     }
@@ -148,13 +152,17 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
       assert_in_delta point.fetch("income") - point.fetch("expense"), point.fetch("profit_loss"), 0.02
     end
     assert projected_points.any? { |point| !point.fetch("profit_loss").zero? }
-    assert_select "input[name='yearly_show_projections'][value='1'][checked]"
-    assert_select "form[data-controller='auto-submit-form'] input[data-auto-submit-form-target='auto'][name='yearly_show_projections']"
-    assert_select "[inert][aria-disabled='true']", minimum: 2
+    assert_select "input[form='dashboard_filters'][name='yearly_show_projections'][value='1']"
+    assert_select "button#yearly_cashflow_submit[form='dashboard_filters'][formaction='#{dashboard_yearly_cashflow_path}'][data-turbo-frame='yearly_cashflow']"
+    assert_select "a[role='switch'][aria-checked='true'][data-turbo-frame='yearly_cashflow'][href*='yearly_show_projections=0']"
+    assert_select "select[name='yearly_projection_method'] option[value='weighted'][selected]"
+    assert_select "[inert][aria-disabled='true']", minimum: 1
+    assert_select "turbo-frame#yearly_cashflow .opacity-45", count: 0
 
     get dashboard_yearly_cashflow_path, params: {
-      yearly_start_year: "2021",
-      yearly_end_year: "2026",
+      period: "custom",
+      start_date: "2021-01-01",
+      end_date: "2026-12-31",
       yearly_show_projections: "1",
       yearly_include_projected_loans: "0"
     }
@@ -163,13 +171,14 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
     refute_equal projected_points.pluck("profit_loss"), points_without_loans.select { |point| point.fetch("projected") }.pluck("profit_loss")
   end
 
-  test "yearly cashflow uses a quarterly trend when only one populated year is available" do
+  test "yearly cashflow uses a quarterly trend when only one populated year is available in a multi-year range" do
     create_transaction(account: @family.accounts.first, amount: -1_000, date: Date.new(2025, 1, 15))
     create_transaction(account: @family.accounts.first, amount: -2_000, date: Date.new(2025, 7, 15))
 
     get dashboard_yearly_cashflow_path, params: {
-      yearly_start_year: "2025",
-      yearly_end_year: "2025",
+      period: "custom",
+      start_date: "2024-01-01",
+      end_date: "2025-12-31",
       yearly_show_projections: "1"
     }
 
@@ -179,13 +188,78 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
     assert points.last.fetch("profit_loss").nonzero?
   end
 
+  test "yearly cashflow disables projections when the selected range is within one year" do
+    get dashboard_yearly_cashflow_path, params: {
+      period: "custom",
+      start_date: "2025-02-01",
+      end_date: "2025-11-30",
+      yearly_show_projections: "1"
+    }
+
+    assert_response :ok
+    chart = css_select("[data-controller='yearly-cashflow-chart']").first
+    data = JSON.parse(chart["data-yearly-cashflow-chart-data-value"])
+    assert_equal false, data.fetch("show_projections")
+    assert_empty data.fetch("points").select { |point| point.fetch("projected") }
+    assert_select "a[role='switch']", count: 0
+    assert_select "span[aria-disabled='true'][title='Select at least two years to show projections']"
+  end
+
+  test "yearly cashflow projection gives recent years more weight and damps distant trends" do
+    predictions = PagesController.new.send(
+      :damped_trend_predictions,
+      [ 2021, 2022, 2023 ],
+      [ 110_024.51, -18_800.43, -8_893.71 ],
+      [ 2024, 2025, 2026, 2027 ]
+    )
+
+    assert_equal 4, predictions.size
+    assert_operator predictions.last, :>, -100_000
+    assert_operator predictions.each_cons(2).map { |left, right| (right - left).abs }.last,
+                    :<,
+                    predictions.each_cons(2).map { |left, right| (right - left).abs }.first
+  end
+
+  test "yearly cashflow supports linear and adjustable custom prediction methods" do
+    create_transaction(account: @family.accounts.first, amount: -20_000, date: Date.new(2021, 2, 15))
+    create_transaction(account: @family.accounts.first, amount: -10_000, date: Date.new(2023, 2, 15))
+
+    get dashboard_yearly_cashflow_path, params: {
+      period: "custom",
+      start_date: "2021-01-01",
+      end_date: "2023-12-31",
+      yearly_show_projections: "1",
+      yearly_projection_method: "custom",
+      yearly_recency_decay: "0.25",
+      yearly_trend_damping: "0.4"
+    }
+
+    assert_response :ok
+    assert_select "select[name='yearly_projection_method'] option[value='custom'][selected]"
+    assert_select "input[name='yearly_recency_decay'][value='0.25']"
+    assert_select "input[name='yearly_trend_damping'][value='0.4']"
+
+    get dashboard_yearly_cashflow_path, params: {
+      period: "custom",
+      start_date: "2021-01-01",
+      end_date: "2023-12-31",
+      yearly_show_projections: "1",
+      yearly_projection_method: "linear"
+    }
+
+    assert_response :ok
+    assert_select "select[name='yearly_projection_method'] option[value='linear'][selected]"
+    assert_select "input[name='yearly_recency_decay']", count: 0
+  end
+
   test "yearly cashflow does not project from less than one month of data" do
     create_transaction(account: @family.accounts.first, amount: -1_000, date: Date.new(2024, 1, 10))
     create_transaction(account: @family.accounts.first, amount: -1_500, date: Date.new(2024, 1, 20))
 
     get dashboard_yearly_cashflow_path, params: {
-      yearly_start_year: "2024",
-      yearly_end_year: "2024",
+      period: "custom",
+      start_date: "2023-01-01",
+      end_date: "2024-12-31",
       yearly_show_projections: "1"
     }
 

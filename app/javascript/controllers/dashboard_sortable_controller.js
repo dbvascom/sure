@@ -22,6 +22,14 @@ export default class extends Controller {
 
   // ===== Mouse Drag Events =====
   dragStart(event) {
+    // Interactive controls inside a draggable card can otherwise start a drag
+    // after a tiny pointer movement and leave the card dimmed if Turbo replaces
+    // content before dragend fires. Only the dedicated grip starts mouse drag.
+    if (!event.target.closest("[data-dashboard-drag-handle]")) {
+      event.preventDefault();
+      return;
+    }
+
     // If a touch interaction is in progress, cancel native drag —
     // use touch events with hold delay instead.
     // This avoids blocking mouse/trackpad drag on touch-capable laptops.

@@ -1,21 +1,18 @@
-<%# locals: (chart_data:, start_year:, end_year:, include_projected_loans:, show_projections:, categories:, income_category_ids:, expense_category_ids:) %>
+<%# locals: (chart_data:, start_date:, end_date:, start_year:, end_year:, include_projected_loans:, show_projections:, projections_available:, projection_method:, recency_decay:, trend_damping:, categories:, income_category_ids:, expense_category_ids:) %>
 
 <%= turbo_frame_tag "yearly_cashflow" do %>
   <div class="px-4 space-y-4">
-    <%= form_with url: dashboard_yearly_cashflow_path, method: :get, data: { turbo_frame: "yearly_cashflow", controller: "auto-submit-form" }, class: "space-y-3 rounded-lg bg-surface-inset p-3" do |form| %>
-      <div class="flex flex-wrap items-end gap-3 transition-opacity <%= 'pointer-events-none select-none opacity-45' if show_projections %>" <%= tag.attributes(inert: true, aria: { disabled: true }) if show_projections %>>
-        <div>
-          <%= form.label :yearly_start_year, t("pages.dashboard.yearly_cashflow.from_year"), class: "block text-xs font-medium text-secondary mb-1" %>
-          <%= form.number_field :yearly_start_year, value: start_year, required: true, min: 1, max: 9999, step: 1, class: "w-32 px-3 py-2 border border-secondary rounded-lg text-sm bg-container text-primary" %>
-        </div>
-        <div>
-          <%= form.label :yearly_end_year, t("pages.dashboard.yearly_cashflow.to_year"), class: "block text-xs font-medium text-secondary mb-1" %>
-          <%= form.number_field :yearly_end_year, value: end_year, required: true, min: 1, max: 9999, step: 1, class: "w-32 px-3 py-2 border border-secondary rounded-lg text-sm bg-container text-primary" %>
-        </div>
-      </div>
-
-      <div class="flex flex-wrap items-center gap-2 border-t border-primary pt-3">
-        <div class="flex grow flex-wrap items-center gap-2 transition-opacity <%= 'pointer-events-none select-none opacity-45' if show_projections %>" <%= tag.attributes(inert: true, aria: { disabled: true }) if show_projections %>>
+    <div class="rounded-lg bg-surface-inset p-3">
+      <div class="flex flex-wrap items-end gap-2">
+        <button type="submit"
+                id="yearly_cashflow_submit"
+                class="hidden"
+                form="dashboard_filters"
+                formaction="<%= dashboard_yearly_cashflow_path %>"
+                data-turbo-frame="yearly_cashflow"
+                aria-hidden="true"
+                tabindex="-1"></button>
+        <div class="flex grow flex-wrap items-center gap-2 <%= 'pointer-events-none select-none' if show_projections %>" <%= tag.attributes(inert: true, aria: { disabled: true }) if show_projections %>>
           <% { yearly_income_category_ids: income_category_ids, yearly_expense_category_ids: expense_category_ids }.each do |field, selected_ids| %>
             <details class="relative">
             <summary class="list-none cursor-pointer px-3 py-2 border border-secondary rounded-lg text-sm font-medium text-primary bg-container hover:bg-container-inset-hover [&::-webkit-details-marker]:hidden">
@@ -25,7 +22,7 @@
             <div class="absolute z-20 mt-1 w-64 max-h-72 overflow-y-auto rounded-lg border border-primary bg-container shadow-border-xs p-2">
               <% categories.each do |category| %>
                 <label class="flex items-center gap-2 px-2 py-1.5 text-sm text-primary hover:bg-container-inset-hover rounded-md">
-                  <%= check_box_tag "#{field}[]", category.id, selected_ids.include?(category.id.to_s), id: "#{field}_#{category.id}" %>
+                  <%= check_box_tag "#{field}[]", category.id, selected_ids.include?(category.id.to_s), id: "#{field}_#{category.id}", form: "dashboard_filters" %>
                   <span><%= category.name %></span>
                 </label>
               <% end %>
@@ -34,25 +31,82 @@
           <% end %>
 
           <label class="inline-flex items-center gap-2 px-2 py-2 text-sm text-primary">
-            <%= hidden_field_tag :yearly_include_projected_loans, "0" %>
-            <%= check_box_tag :yearly_include_projected_loans, "1", include_projected_loans %>
+            <%= hidden_field_tag :yearly_include_projected_loans, "0", form: "dashboard_filters" %>
+            <%= check_box_tag :yearly_include_projected_loans, "1", include_projected_loans, form: "dashboard_filters" %>
             <span><%= t("pages.dashboard.yearly_cashflow.include_projected_loans") %></span>
           </label>
 
-          <div class="sm:ml-auto">
-            <%= render DS::Button.new(text: t("pages.dashboard.yearly_cashflow.apply"), type: :submit) %>
-          </div>
         </div>
 
-        <label class="inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors <%= show_projections ? 'border-primary bg-container text-primary shadow-border-xs' : 'border-secondary bg-transparent text-secondary hover:bg-container-inset-hover hover:text-primary' %>">
-          <%= hidden_field_tag :yearly_show_projections, "0" %>
-          <%= check_box_tag :yearly_show_projections, "1", show_projections, class: "sr-only", data: { "auto-submit-form-target": "auto", "autosubmit-debounce-timeout": "0" } %>
-          <%= icon("bar-chart-2", size: "sm") %>
-          <span><%= t("pages.dashboard.yearly_cashflow.show_projections") %></span>
-        </label>
+        <div class="flex flex-wrap items-end gap-2">
+          <div>
+            <%= label_tag :yearly_projection_method, t("pages.dashboard.yearly_cashflow.projection_method"), class: "block text-xs font-medium text-secondary mb-1" %>
+            <%= select_tag :yearly_projection_method,
+                           options_for_select([
+                             [t("pages.dashboard.yearly_cashflow.projection_methods.linear"), "linear"],
+                             [t("pages.dashboard.yearly_cashflow.projection_methods.weighted"), "weighted"],
+                             [t("pages.dashboard.yearly_cashflow.projection_methods.custom"), "custom"]
+                           ], projection_method),
+                           form: "dashboard_filters",
+                           disabled: !projections_available,
+                           class: "px-3 py-2 border border-secondary rounded-lg text-sm bg-container text-primary disabled:cursor-not-allowed disabled:opacity-50",
+                           data: {
+                             controller: "associated-form-submit",
+                             action: "change->associated-form-submit#submit",
+                             associated_form_submit_form_id_value: "dashboard_filters",
+                             associated_form_submit_submitter_id_value: "yearly_cashflow_submit",
+                             associated_form_submit_target_frame_value: "yearly_cashflow"
+                           } %>
+          </div>
+
+          <% if projection_method == "custom" %>
+            <div>
+              <%= label_tag :yearly_recency_decay, t("pages.dashboard.yearly_cashflow.recency_weight"), class: "block text-xs font-medium text-secondary mb-1" %>
+              <%= number_field_tag :yearly_recency_decay, recency_decay, min: 0.05, max: 1, step: 0.05, form: "dashboard_filters", class: "w-24 px-3 py-2 border border-secondary rounded-lg text-sm bg-container text-primary", data: { controller: "associated-form-submit", action: "change->associated-form-submit#submit", associated_form_submit_form_id_value: "dashboard_filters", associated_form_submit_submitter_id_value: "yearly_cashflow_submit", associated_form_submit_target_frame_value: "yearly_cashflow" } %>
+            </div>
+            <div>
+              <%= label_tag :yearly_trend_damping, t("pages.dashboard.yearly_cashflow.trend_damping"), class: "block text-xs font-medium text-secondary mb-1" %>
+              <%= number_field_tag :yearly_trend_damping, trend_damping, min: 0, max: 0.95, step: 0.05, form: "dashboard_filters", class: "w-24 px-3 py-2 border border-secondary rounded-lg text-sm bg-container text-primary", data: { controller: "associated-form-submit", action: "change->associated-form-submit#submit", associated_form_submit_form_id_value: "dashboard_filters", associated_form_submit_submitter_id_value: "yearly_cashflow_submit", associated_form_submit_target_frame_value: "yearly_cashflow" } %>
+            </div>
+          <% end %>
+        </div>
+
+        <%= hidden_field_tag :yearly_show_projections, show_projections ? "1" : "0", form: "dashboard_filters" %>
+        <% projection_toggle_classes = "inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors #{if !projections_available
+          'cursor-not-allowed border-secondary bg-container-inset text-subdued opacity-50'
+        elsif show_projections
+          'cursor-pointer border-primary bg-container text-primary shadow-border-xs'
+        else
+          'cursor-pointer border-secondary bg-transparent text-secondary hover:bg-container-inset-hover hover:text-primary'
+        end}" %>
+        <% toggle_content = safe_join([icon("bar-chart-2", size: "sm"), tag.span(t("pages.dashboard.yearly_cashflow.show_projections"))]) %>
+        <% if projections_available %>
+          <%= link_to toggle_content,
+                      dashboard_yearly_cashflow_path(
+                        period: "custom",
+                        start_date: start_date.iso8601,
+                        end_date: end_date.iso8601,
+                        yearly_show_projections: show_projections ? "0" : "1",
+                        yearly_include_projected_loans: include_projected_loans ? "1" : "0",
+                        yearly_projection_method: projection_method,
+                        yearly_recency_decay: recency_decay,
+                        yearly_trend_damping: trend_damping,
+                        yearly_income_category_ids: income_category_ids,
+                        yearly_expense_category_ids: expense_category_ids
+                      ),
+                      class: projection_toggle_classes,
+                      data: { turbo_frame: "yearly_cashflow" },
+                      role: "switch",
+                      aria: { checked: show_projections } %>
+        <% else %>
+          <%= tag.span toggle_content,
+                       class: projection_toggle_classes,
+                       aria: { disabled: true },
+                       title: t("pages.dashboard.yearly_cashflow.projections_require_multiple_years") %>
+        <% end %>
 
       </div>
-    <% end %>
+    </div>
 
     <div class="h-80">
       <%= render "pages/dashboard/yearly_cashflow_chart", chart_data: chart_data, chart_id: "yearlyCashflowChart" %>

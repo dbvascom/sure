@@ -2,26 +2,15 @@
 
 <%= turbo_frame_tag "cashflow_trend" do %>
   <div class="px-4 space-y-4">
-    <%= form_with url: dashboard_cashflow_trend_path, method: :get, data: { turbo_frame: "cashflow_trend" }, class: "space-y-3 rounded-lg bg-surface-inset p-3" do |form| %>
-      <div class="flex flex-wrap items-end gap-3">
-        <div>
-          <%= form.label :trend_start_date, t("pages.dashboard.cashflow_trend.from"), class: "block text-xs font-medium text-secondary mb-1" %>
-          <%= form.date_field :trend_start_date, value: start_date.iso8601, required: true, class: "px-3 py-2 border border-secondary rounded-lg text-sm bg-container text-primary" %>
+    <div class="rounded-lg bg-surface-inset p-3">
+      <div class="flex flex-wrap items-end gap-2">
+        <div class="mr-1">
+          <%= label_tag :trend_interval, t("pages.dashboard.cashflow_trend.group_by"), class: "block text-xs font-medium text-secondary mb-1" %>
+          <%= select_tag :trend_interval,
+                         options_for_select(%w[month quarter year].map { |value| [ t("pages.dashboard.cashflow_trend.intervals.#{value}").titleize, value ] }, interval),
+                         form: "dashboard_filters",
+                         class: "px-3 py-2 border border-secondary rounded-lg text-sm bg-container text-primary" %>
         </div>
-        <div>
-          <%= form.label :trend_end_date, t("pages.dashboard.cashflow_trend.to"), class: "block text-xs font-medium text-secondary mb-1" %>
-          <%= form.date_field :trend_end_date, value: end_date.iso8601, required: true, class: "px-3 py-2 border border-secondary rounded-lg text-sm bg-container text-primary" %>
-        </div>
-        <div>
-          <%= form.label :trend_interval, t("pages.dashboard.cashflow_trend.group_by"), class: "block text-xs font-medium text-secondary mb-1" %>
-          <%= form.select :trend_interval,
-                          options_for_select(%w[month quarter year].map { |value| [ t("pages.dashboard.cashflow_trend.intervals.#{value}").titleize, value ] }, interval),
-                          {},
-                          class: "px-3 py-2 border border-secondary rounded-lg text-sm bg-container text-primary" %>
-        </div>
-      </div>
-
-      <div class="flex flex-wrap items-center gap-2 border-t border-primary pt-3">
         <% { income_category_ids: income_category_ids, expense_category_ids: expense_category_ids }.each do |field, selected_ids| %>
           <details class="relative">
             <summary class="list-none cursor-pointer px-3 py-2 border border-secondary rounded-lg text-sm font-medium text-primary bg-container hover:bg-container-inset-hover [&::-webkit-details-marker]:hidden">
@@ -31,7 +20,7 @@
             <div class="absolute z-20 mt-1 w-64 max-h-72 overflow-y-auto rounded-lg border border-primary bg-container shadow-border-xs p-2">
               <% categories.each do |category| %>
                 <label class="flex items-center gap-2 px-2 py-1.5 text-sm text-primary hover:bg-container-inset-hover rounded-md">
-                  <%= check_box_tag "#{field}[]", category.id, selected_ids.include?(category.id.to_s), id: "#{field}_#{category.id}" %>
+                  <%= check_box_tag "#{field}[]", category.id, selected_ids.include?(category.id.to_s), id: "#{field}_#{category.id}", form: "dashboard_filters" %>
                   <span><%= category.name %></span>
                 </label>
               <% end %>
@@ -40,17 +29,16 @@
         <% end %>
 
         <label class="inline-flex items-center gap-2 px-2 py-2 text-sm text-primary">
-          <%= hidden_field_tag :include_projected_loans, "0" %>
-          <%= check_box_tag :include_projected_loans, "1", include_projected_loans %>
+          <%= hidden_field_tag :include_projected_loans, "0", form: "dashboard_filters" %>
+          <%= check_box_tag :include_projected_loans, "1", include_projected_loans, form: "dashboard_filters" %>
           <span><%= t("pages.dashboard.cashflow_trend.include_projected_loans") %></span>
         </label>
 
         <div class="flex items-center gap-2 sm:ml-auto">
           <%= render DS::Link.new(text: t("pages.dashboard.cashflow_trend.manage_events"), href: settings_timeline_events_path, variant: "ghost", icon: "calendar-range", frame: "_top") %>
-          <%= render DS::Button.new(text: t("pages.dashboard.cashflow_trend.apply"), type: :submit) %>
         </div>
       </div>
-    <% end %>
+    </div>
 
     <div class="h-80">
       <%= render "pages/dashboard/cashflow_trend_chart", chart_data: chart_data, chart_id: "cashflowTrendChart" %>

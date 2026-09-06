@@ -32,7 +32,7 @@
 <%= turbo_frame_tag "dashboard_sections", target: "_top" do %>
   <% if accessible_accounts.any? %>
     <div class="flex flex-wrap items-end justify-end gap-2 mb-4">
-      <%= form_with url: root_path, method: :get, data: { turbo_frame: "dashboard_sections" }, class: "flex flex-wrap items-end gap-2" do |f| %>
+      <%= form_with url: root_path, method: :get, id: "dashboard_filters", data: { turbo_frame: "dashboard_sections" }, class: "flex flex-wrap items-end gap-2" do |f| %>
         <%= f.hidden_field :period, value: "custom" %>
         <div>
           <%= f.label :start_date, t("pages.dashboard.date_range.from", default: "From"), class: "block text-xs font-medium text-secondary mb-1" %>
@@ -161,6 +161,7 @@
             <button
               type="button"
               class="cursor-grab active:cursor-grabbing text-secondary hover:text-primary transition-colors p-0.5 opacity-0 group-hover:opacity-100 hidden lg:block"
+              data-dashboard-drag-handle
               aria-label="<%= t("pages.dashboard.drag_to_reorder") %>">
               <%= icon("grip-vertical", size: "sm") %>
             </button>
