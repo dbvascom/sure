@@ -1,4 +1,4 @@
-<%# locals: (chart_data:, start_date:, end_date:, start_year:, end_year:, include_projected_loans:, show_projections:, projections_available:, projection_method:, recency_decay:, trend_damping:, categories:, income_category_ids:, expense_category_ids:) %>
+<%# locals: (chart_data:, start_date:, end_date:, start_year:, end_year:, show_projections:, projections_available:, projection_method:, recency_decay:, trend_damping:, categories:, income_category_ids:, expense_category_ids:) %>
 
 <%= turbo_frame_tag "yearly_cashflow" do %>
   <div class="px-4 space-y-4">
@@ -29,12 +29,6 @@
             </div>
             </details>
           <% end %>
-
-          <label class="inline-flex items-center gap-2 px-2 py-2 text-sm text-primary">
-            <%= hidden_field_tag :yearly_include_projected_loans, "0", form: "dashboard_filters" %>
-            <%= check_box_tag :yearly_include_projected_loans, "1", include_projected_loans, form: "dashboard_filters" %>
-            <span><%= t("pages.dashboard.yearly_cashflow.include_projected_loans") %></span>
-          </label>
 
         </div>
 
@@ -87,7 +81,6 @@
                         start_date: start_date.iso8601,
                         end_date: end_date.iso8601,
                         yearly_show_projections: show_projections ? "0" : "1",
-                        yearly_include_projected_loans: include_projected_loans ? "1" : "0",
                         yearly_projection_method: projection_method,
                         yearly_recency_decay: recency_decay,
                         yearly_trend_damping: trend_damping,

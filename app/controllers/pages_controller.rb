@@ -268,7 +268,6 @@ class PagesController < ApplicationController
     def set_yearly_cashflow
       @yearly_start_year = @period.start_date.year
       @yearly_end_year = @period.end_date.year
-      @yearly_include_projected_loans = ActiveModel::Type::Boolean.new.cast(params[:yearly_include_projected_loans])
       @yearly_projections_available = @yearly_start_year != @yearly_end_year
       @yearly_show_projections = @yearly_projections_available && ActiveModel::Type::Boolean.new.cast(params[:yearly_show_projections])
       @yearly_projection_method = params[:yearly_projection_method].presence_in(%w[linear weighted custom]) || "weighted"
@@ -287,7 +286,6 @@ class PagesController < ApplicationController
         end_date: @period.end_date,
         start_year: @yearly_start_year,
         end_year: @yearly_end_year,
-        include_projected_loans: @yearly_include_projected_loans,
         show_projections: @yearly_show_projections,
         projections_available: @yearly_projections_available,
         projection_method: @yearly_projection_method,
@@ -317,27 +315,18 @@ class PagesController < ApplicationController
       income_scope = trend_transaction_scope(@yearly_income_category_ids)
       expense_scope = trend_transaction_scope(@yearly_expense_category_ids)
       statement = Current.family.income_statement(user: Current.user)
-      projected = if @yearly_include_projected_loans
-        Loan::PaymentProjection.new(Current.family).totals_for(bucket_ranges)
-      else
-        Array.new(bucket_ranges.size, 0)
-      end
 
-      actual_expenses = []
-      points = bucket_ranges.each_with_index.map do |bucket_range, index|
+      points = bucket_ranges.map do |bucket_range|
         bucket_period = Period.custom(start_date: bucket_range.begin, end_date: bucket_range.end)
         income = statement.totals(transactions_scope: income_scope.in_period(bucket_period), date_range: bucket_range).income_money.amount
         expense = statement.totals(transactions_scope: expense_scope.in_period(bucket_period), date_range: bucket_range).expense_money.amount
-        actual_expenses << expense
-        loan_payments = projected[index]
-        has_actual_data = income.nonzero? || expense.nonzero? || loan_payments.nonzero?
+        has_actual_data = income.nonzero? || expense.nonzero?
 
         {
           year: bucket_range.begin.year,
           income: income.to_f.round(2),
-          expense: (expense + loan_payments).to_f.round(2),
-          profit_loss: (income - expense - loan_payments).to_f.round(2),
-          projected_loan_payments: loan_payments.to_f.round(2),
+          expense: expense.to_f.round(2),
+          profit_loss: (income - expense).to_f.round(2),
           projected: false,
           has_actual_data: has_actual_data
         }
@@ -348,11 +337,6 @@ class PagesController < ApplicationController
         future_ranges = (1..projection_count).map do |offset|
           year = @yearly_end_year + offset
           Date.new(year, 1, 1)..Date.new(year, 12, 31)
-        end
-        future_loans = if @yearly_include_projected_loans
-          Loan::PaymentProjection.new(Current.family).totals_for(future_ranges)
-        else
-          Array.new(projection_count, 0)
         end
         active_points = points.select { |point| point[:has_actual_data] }
         projected_profit_loss = yearly_profit_loss_projection(
@@ -365,19 +349,16 @@ class PagesController < ApplicationController
         return { points: active_points, currency: Current.family.currency, show_projections: true } if projected_profit_loss.empty?
 
         projected_income = linear_trend_projection(active_points.pluck(:income), projection_count)
-        active_expenses = active_points.map { |point| point[:expense] - point[:projected_loan_payments] }
-        projected_expense = linear_trend_projection(active_expenses, projection_count)
+        projected_expense = linear_trend_projection(active_points.pluck(:expense), projection_count)
 
         future_ranges.each_with_index do |range, index|
-          loan_payments = future_loans[index]
           income = projected_income[index]
-          expense = projected_expense[index] + loan_payments
+          expense = projected_expense[index]
           points << {
             year: range.begin.year,
             income: income.to_f.round(2),
             expense: expense.to_f.round(2),
-            profit_loss: (projected_profit_loss[index] - loan_payments).to_f.round(2),
-            projected_loan_payments: loan_payments.to_f.round(2),
+            profit_loss: projected_profit_loss[index].to_f.round(2),
             projected: true,
             has_actual_data: true
           }

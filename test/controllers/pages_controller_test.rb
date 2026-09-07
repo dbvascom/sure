@@ -114,19 +114,46 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
     assert_select "dialog#yearly-cashflow-expanded-dialog"
   end
 
-  test "yearly cashflow normalizes reversed years and supports projected loans" do
+  test "yearly cashflow normalizes reversed years without a projected-loan control" do
     get dashboard_yearly_cashflow_path, params: {
       period: "custom",
       start_date: "2025-12-31",
-      end_date: "2022-01-01",
-      yearly_include_projected_loans: "1"
+      end_date: "2022-01-01"
     }
 
     assert_response :ok
     chart = css_select("[data-controller='yearly-cashflow-chart']").first
     points = JSON.parse(chart["data-yearly-cashflow-chart-data-value"]).fetch("points")
     assert_equal [ 2022, 2023, 2024, 2025 ], points.pluck("year")
-    assert_select "input[name='yearly_include_projected_loans'][value='1'][checked]"
+    assert_select "input[name='yearly_include_projected_loans']", count: 0
+  end
+
+  test "yearly cashflow counts recorded loan payments once without projected loan logic" do
+    payment_date = Date.new(2025, 6, 15)
+    create_transaction(
+      account: @family.accounts.find_by!(accountable_type: "Depository"),
+      amount: 1_234,
+      date: payment_date,
+      kind: "loan_payment"
+    )
+
+    request_params = {
+      period: "custom",
+      start_date: "2025-01-01",
+      end_date: "2025-12-31"
+    }
+    get dashboard_yearly_cashflow_path, params: request_params.merge(yearly_include_projected_loans: "0")
+    without_obsolete_param = JSON.parse(
+      css_select("[data-controller='yearly-cashflow-chart']").first["data-yearly-cashflow-chart-data-value"]
+    ).fetch("points").sole
+
+    get dashboard_yearly_cashflow_path, params: request_params.merge(yearly_include_projected_loans: "1")
+    with_obsolete_param = JSON.parse(
+      css_select("[data-controller='yearly-cashflow-chart']").first["data-yearly-cashflow-chart-data-value"]
+    ).fetch("points").sole
+
+    assert_operator without_obsolete_param.fetch("expense"), :>=, 1_234
+    assert_equal without_obsolete_param, with_obsolete_param
   end
 
   test "yearly cashflow projects half the selected year count rounded up" do
@@ -137,8 +164,7 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
       period: "custom",
       start_date: "2021-01-01",
       end_date: "2026-12-31",
-      yearly_show_projections: "1",
-      yearly_include_projected_loans: "1"
+      yearly_show_projections: "1"
     }
 
     assert_response :ok
@@ -147,7 +173,6 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ 2021, 2026 ], points.reject { |point| point.fetch("projected") }.pluck("year")
     projected_points = points.select { |point| point.fetch("projected") }
     assert_equal [ 2027, 2028, 2029 ], projected_points.pluck("year")
-    assert projected_points.any? { |point| point.fetch("projected_loan_payments").positive? }
     points.reject { |point| point.fetch("projected") }.each do |point|
       assert_in_delta point.fetch("income") - point.fetch("expense"), point.fetch("profit_loss"), 0.02
     end
@@ -158,17 +183,6 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
     assert_select "select[name='yearly_projection_method'] option[value='weighted'][selected]"
     assert_select "[inert][aria-disabled='true']", minimum: 1
     assert_select "turbo-frame#yearly_cashflow .opacity-45", count: 0
-
-    get dashboard_yearly_cashflow_path, params: {
-      period: "custom",
-      start_date: "2021-01-01",
-      end_date: "2026-12-31",
-      yearly_show_projections: "1",
-      yearly_include_projected_loans: "0"
-    }
-    chart_without_loans = css_select("[data-controller='yearly-cashflow-chart']").first
-    points_without_loans = JSON.parse(chart_without_loans["data-yearly-cashflow-chart-data-value"]).fetch("points")
-    refute_equal projected_points.pluck("profit_loss"), points_without_loans.select { |point| point.fetch("projected") }.pluck("profit_loss")
   end
 
   test "yearly cashflow uses a quarterly trend when only one populated year is available in a multi-year range" do

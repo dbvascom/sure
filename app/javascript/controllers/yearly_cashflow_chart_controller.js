@@ -53,7 +53,6 @@ export default class extends Controller {
       const value = key === "profit_loss" ? Math.abs(point.profit_loss) : point[key];
       tooltip.append("p").attr("class", "text-sm font-medium text-primary").text(`${label}: ${currency.format(value)}`);
       if (projectionMode && !point.projected) tooltip.append("p").attr("class", "text-xs text-secondary mt-1").text(`Income: ${currency.format(point.income)} · Spending: ${currency.format(point.expense)}`);
-      if (point.projected_loan_payments > 0 && (projectionMode || key === "expense")) tooltip.append("p").attr("class", "text-xs text-secondary mt-1").text(`Includes projected loans: ${currency.format(point.projected_loan_payments)}`);
       const [pointerX, pointerY] = d3.pointer(mouseEvent, this.element);
       const tooltipWidth = tooltip.node()?.offsetWidth || 190;
       const left = Math.min(pointerX + 12, this.element.clientWidth - tooltipWidth - 8);
